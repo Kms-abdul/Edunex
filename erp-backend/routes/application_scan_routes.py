@@ -111,8 +111,10 @@ def scan_form(current_user):
             resolve_branch(current_user, e.branch_id)
             last = (ApplicationFormPrint.query.filter_by(enquiry_id=e.id).order_by(ApplicationFormPrint.id.desc()).first())
             fallback = last.id if last else None
-    if not reader.available():
-        raise UserError("Form reading is not installed on this server. Ask the ERP provider to install it.", status=501)
+    need = reader.missing()
+    if need:
+        current_app.logger.warning("Form reading not ready, missing: %s", "; ".join(need))
+        raise UserError("Form reading is not installed on this server. Missing: " + "; ".join(need) + ".", status=501)
     layout_for = _layout_for(current_user)
     try:
         page, pid = reader.straight_page(data, layout_for)

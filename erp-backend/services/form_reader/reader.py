@@ -36,13 +36,24 @@ class ReadError(Exception):
     """The picture could not be read; the message is shown as-is."""
 
 
-def available():
+def missing():
+    """What this server still needs for reading forms (empty list = ready)."""
+    need = []
     try:
         import cv2  # noqa: F401
+    except ImportError:
+        need.append("opencv-python-headless (pip install opencv-python-headless==4.10.0.84)")
+    try:
         import onnxruntime  # noqa: F401
     except ImportError:
-        return False
-    return os.path.exists(MODEL_PATH)
+        need.append("onnxruntime (pip install onnxruntime==1.20.1)")
+    if not os.path.exists(MODEL_PATH):
+        need.append("the model file services/form_reader/form_reader.onnx (git pull)")
+    return need
+
+
+def available():
+    return not missing()
 
 
 def _model():

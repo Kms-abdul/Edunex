@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ClipboardList, PlusCircle, List, Gift, Phone, BarChart3, FileCheck2, Users, UserRound } from 'lucide-react';
+import { ClipboardList, PlusCircle, List, Gift, Phone, BarChart3, FileCheck2, Users, UserRound, Settings, DoorOpen, PhoneCall } from 'lucide-react';
 import type { Page } from '../../App';
 import { useAuth } from '../../contexts/AuthContext';
 import { EmptyState, ErrorState, Field, LoadingState, notify } from '../ui';
@@ -38,13 +38,32 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
     canEnquiry && { id: 'new', label: 'New enquiry', short: 'New', icon: <PlusCircle className="w-4 h-4" /> },
     (canEnquiry || canDashboard) && { id: 'visitors', label: 'Visitors today', short: 'Visitors', icon: <Users className="w-4 h-4" /> },
     canCalls && { id: 'calls', label: 'Calls', short: 'Calls', icon: <Phone className="w-4 h-4" /> },
-    canEnquiry && { id: 'list', label: 'Enquiry list', short: 'List', icon: <List className="w-4 h-4" /> },
+    canEnquiry && { id: 'list', label: 'Enquiry list', short: 'Enquiries', icon: <List className="w-4 h-4" /> },
     (canEnquiry || canCalls) && { id: 'applications', label: 'Admission forms', short: 'Forms', icon: <FileCheck2 className="w-4 h-4" /> },
-    canSchemes && { id: 'schemes', label: 'Schemes & settings', short: 'Schemes', icon: <Gift className="w-4 h-4" /> },
+    canSchemes && { id: 'schemes', label: 'Settings', short: 'Settings', icon: <Gift className="w-4 h-4" /> },
   ].filter(Boolean)) as { id: Tab; label: string; short: string; icon: React.ReactNode }[];
 
-  // Always open on the first tab (the Dashboard for those who can see it)
-  const [tab, setTab] = useState<Tab>((tabs[0]?.id || 'new') as Tab);
+  // A counsellor who does not take enquiries starts on "My parents" (and sees it first)
+  const counsellorOnly = canCounsel && !hasPermission('administration.enquiry.enquiry', 'write');
+  // Four main sections; the screens sit inside them
+  const groups = ([
+    { id: 'home', label: 'Dashboard', icon: <BarChart3 className="w-5 h-5" />, tabs: ['dashboard'] },
+    { id: 'frontdesk', label: 'Front desk', icon: <DoorOpen className="w-5 h-5" />, tabs: counsellorOnly ? ['desk', 'new', 'visitors'] : ['new', 'visitors', 'desk'] },
+    { id: 'followup', label: 'Follow-up', icon: <PhoneCall className="w-5 h-5" />, tabs: ['calls', 'list', 'applications'] },
+    { id: 'settings', label: 'Settings', icon: <Settings className="w-5 h-5" />, tabs: ['schemes'] },
+  ] as { id: string; label: string; icon: React.ReactNode; tabs: Tab[] }[])
+    .map(g => ({ ...g, tabs: g.tabs.filter(id => tabs.some(t => t.id === id)) }))
+    .filter(g => g.tabs.length > 0);
+  const groupOf = (id: Tab) => groups.find(g => g.tabs.includes(id));
+  const firstOf = (g: { id: string; tabs: Tab[] }) => (g.id === 'frontdesk' && counsellorOnly && g.tabs.includes('desk') ? 'desk' : g.tabs[0]);
+  // Open on the Dashboard for those who can see it, else the first section
+  const [tab, setTab] = useState<Tab>((groups[0] ? firstOf(groups[0]) : 'new') as Tab);
+  const [lastInGroup, setLastInGroup] = useState<Record<string, Tab>>({});
+  const goTab = (id: Tab) => {
+    setOpened(null); setTab(id);
+    const g = groupOf(id);
+    if (g) setLastInGroup(m => ({ ...m, [g.id]: id }));
+  };
   const [options, setOptions] = useState<EnquiryOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [branchId, setBranchId] = useState<number | null>(null);
@@ -121,8 +140,8 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
   } else if (tab === 'calls') {
     body = <CallsList key={`calls-${branchId}`} branchId={branchId} canCall={canCallWrite} onOpen={openEnquiry} onCountChange={setCallsDue} />;
   } else if (tab === 'dashboard') {
-    body = <EnquiryDashboard key={`dash-${branchId}`} branchId={branchId} onGoToCalls={canCalls ? () => setTab('calls') : undefined}
-      onGoToVisitors={() => setTab('visitors')} />;
+    body = <EnquiryDashboard key={`dash-${branchId}`} branchId={branchId} onGoToCalls={canCalls ? () => goTab('calls') : undefined}
+      onGoToVisitors={() => goTab('visitors')} />;
   } else if (tab === 'applications') {
     body = <ApplicationsList key={`apps-${branchId}`} branchId={branchId} navigateTo={navigateTo} />;
   } else if (tab === 'list') {
@@ -154,26 +173,51 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
               </Field>
             )}
           </div>
-          {tabs.length > 0 && (
-            <nav aria-label="Enquiry sections" className="mt-2 pb-2 sm:pb-0 grid grid-cols-4 gap-1 sm:-mx-1 sm:flex sm:overflow-x-auto">
-              {tabs.map(t => {
-                const active = tab === t.id && !opened;
+          {groups.length > 0 && (
+            <>
+              <nav aria-label="Enquiry sections" className={`mt-2 pb-2 sm:pb-0 grid gap-1 sm:-mx-1 sm:flex ${groups.length >= 4 ? 'grid-cols-4' : groups.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                {groups.map(g => {
+                  const active = !!groupOf(tab) && groupOf(tab)!.id === g.id && !opened;
+                  const due = g.tabs.includes('calls') && callsDue > 0;
+                  return (
+                    <button key={g.id} type="button" aria-current={active ? 'page' : undefined}
+                      onClick={() => goTab(lastInGroup[g.id] || firstOf(g))}
+                      className={`relative min-h-[56px] sm:min-h-[48px] px-1 sm:px-4 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 rounded-lg sm:rounded-none whitespace-nowrap text-xs sm:text-[15px] font-semibold transition-colors
+                        ${active ? 'text-brand-700 bg-brand-50 sm:bg-transparent' : 'text-slate-500 hover:text-slate-900'}`}>
+                      <span className={active ? 'text-brand-600' : 'text-slate-400'}>{g.icon}</span>
+                      <span className="leading-tight">{g.label}</span>
+                      {due && (
+                        <span className="absolute right-1 top-1 sm:static rounded-full bg-red-100 px-1.5 text-[10px] sm:text-xs font-semibold text-red-700 tabular-nums">{callsDue}</span>
+                      )}
+                      <span className={`hidden sm:block absolute inset-x-2 bottom-0 h-0.5 rounded-full ${active ? 'bg-brand-600' : 'bg-transparent'}`} />
+                    </button>
+                  );
+                })}
+              </nav>
+              {/* Screens inside the chosen section (only when there is more than one) */}
+              {(() => {
+                const g = groupOf(tab);
+                if (!g || g.tabs.length < 2) return null;
                 return (
-                  <button key={t.id} type="button" aria-current={active ? 'page' : undefined}
-                    onClick={() => { setOpened(null); setTab(t.id); }}
-                    className={`relative min-h-[52px] sm:min-h-[44px] px-1 sm:px-3 flex flex-col sm:inline-flex sm:flex-row items-center justify-center gap-0.5 sm:gap-2 rounded-lg sm:rounded-none whitespace-nowrap text-[11px] sm:text-sm font-medium transition-colors
-                      ${active ? 'text-brand-700 bg-brand-50 sm:bg-transparent' : 'text-slate-500 hover:text-slate-900'}`}>
-                    <span className={active ? 'text-brand-600' : 'text-slate-400'}>{t.icon}</span>
-                    <span className="sm:hidden leading-tight">{t.short}</span>
-                    <span className="hidden sm:inline">{t.label}</span>
-                    {t.id === 'calls' && callsDue > 0 && (
-                      <span className="absolute right-1 top-1 sm:static rounded-full bg-red-100 px-1.5 text-[10px] sm:text-xs font-semibold text-red-700 tabular-nums">{callsDue}</span>
-                    )}
-                    <span className={`hidden sm:block absolute inset-x-2 bottom-0 h-0.5 rounded-full ${active ? 'bg-brand-600' : 'bg-transparent'}`} />
-                  </button>
+                  <nav aria-label={`${g.label} screens`} className="-mx-4 flex gap-2 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:mx-0 sm:px-0">
+                    {g.tabs.map(id => {
+                      const t = tabs.find(x => x.id === id)!;
+                      const active = tab === id && !opened;
+                      return (
+                        <button key={id} type="button" aria-current={active ? 'page' : undefined} onClick={() => goTab(id)}
+                          className={`min-h-[40px] shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-sm font-medium
+                            ${active ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900'}`}>
+                          {t.icon}<span className="sm:hidden">{t.short}</span><span className="hidden sm:inline">{t.label}</span>
+                          {id === 'calls' && callsDue > 0 && (
+                            <span className="rounded-full bg-red-100 px-1.5 text-xs font-semibold text-red-700 tabular-nums">{callsDue}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
                 );
-              })}
-            </nav>
+              })()}
+            </>
           )}
         </div>
       </div>
