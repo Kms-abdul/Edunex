@@ -4,6 +4,8 @@ import type { Page } from '../../App';
 import api from '../../api';
 import Sheet from '../cash/Sheet';
 import { Button, notify } from '../ui';
+import { resizeImageToDataUrl } from '../../utils/resizeImage';
+import FormCamera, { inPageCameraWorks } from './FormCamera';
 import { ADMISSION_PREFILL_KEY, EnquiryRow, applicationApi, enquiryApi, errorText } from './enquiryApi';
 
 interface ReadField {
@@ -34,14 +36,24 @@ const ReadFormSheet: React.FC<{ branchId: number; onClose: () => void; onSaved: 
   const [found, setFound] = useState<EnquiryRow[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedApp, setSavedApp] = useState<number | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);     // gallery / files (no camera app)
+  const cameraInput = useRef<HTMLInputElement>(null);   // the phone's camera app
   const camera = isPhone();
+  const [liveCamera, setLiveCamera] = useState(false);
+  const takePhoto = () => (inPageCameraWorks() ? setLiveCamera(true) : cameraInput.current?.click());
 
+  // Phone photos are 5-15 MB: shrink to 3000 px (still sharp for reading) so less memory and a fast upload
+  const shrink = async (f: File): Promise<Blob> => {
+    try {
+      const url = await resizeImageToDataUrl(f, 3000, 0.9);
+      return await (await fetch(url)).blob();
+    } catch { return f; }
+  };
   const read = async (f: File, enquiryId?: number) => {
     setReading(true); setError(null);
     try {
       const body = new FormData();
-      body.append('file', f);
+      body.append('file', await shrink(f), 'form.jpg');
       body.append('branch_id', String(branchId));
       if (enquiryId) body.append('enquiry_id', String(enquiryId));
       const r = (await api.post<ReadResult>('/enquiry/form-scan', body, {
@@ -106,7 +118,7 @@ const ReadFormSheet: React.FC<{ branchId: number; onClose: () => void; onSaved: 
       subtitle={result ? `${result.enquiry.enquiry_no} · ${result.enquiry.student_name} · Class ${result.enquiry.class_name}` : 'Photo or scan of the box-style application form'}
       footer={result && !savedApp ? (
         <>
-          <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={saving}>Read another photo</Button>
+          <Button variant="secondary" onClick={() => { setResult(null); setError(null); }} disabled={saving}>Read another photo</Button>
           <Button loading={saving} onClick={save}>Save form</Button>
         </>
       ) : savedApp ? (
@@ -115,7 +127,13 @@ const ReadFormSheet: React.FC<{ branchId: number; onClose: () => void; onSaved: 
           {navigateTo && <Button icon={<UserPlus className="w-4 h-4" />} onClick={addStudent}>Add student now</Button>}
         </>
       ) : undefined}>
-      <input ref={fileInput} type="file" accept="image/*" capture={camera ? 'environment' : undefined} className="hidden" onChange={pick} />
+      <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={pick} />
+      <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} />
+      {liveCamera && (
+        <FormCamera onClose={() => setLiveCamera(false)}
+          onFail={msg => { setLiveCamera(false); setError(msg); }}
+          onPhoto={f => { setLiveCamera(false); setFile(f); setResult(null); setSavedApp(null); read(f); }} />
+      )}
 
       {!result && (
         <div className="space-y-4">
@@ -124,11 +142,23 @@ const ReadFormSheet: React.FC<{ branchId: number; onClose: () => void; onSaved: 
             <li>Take the photo straight from above. A scanner works too.</li>
             <li>It is read on your school's own server. Nothing is sent anywhere.</li>
           </ul>
-          <Button size="lg" icon={camera ? <Camera className="w-5 h-5" /> : <ImageIcon className="w-5 h-5" />} loading={reading}
-            onClick={() => fileInput.current?.click()}>
-            {reading ? 'Reading the form…' : camera ? 'Take photo of the form' : 'Choose photo / scan'}
-          </Button>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {camera && (
+              <Button size="lg" className="w-full sm:w-auto" icon={<Camera className="w-5 h-5" />} loading={reading} onClick={takePhoto}>
+                {reading ? 'Reading the form…' : 'Take photo'}
+              </Button>
+            )}
+            <Button size="lg" variant={camera ? 'secondary' : 'primary'} className="w-full sm:w-auto" icon={<ImageIcon className="w-5 h-5" />}
+              loading={!camera && reading} disabled={camera && reading} onClick={() => fileInput.current?.click()}>
+              {!camera && reading ? 'Reading the form…' : camera ? 'Choose from gallery' : 'Choose photo / scan'}
+            </Button>
+          </div>
           {reading && <p className="text-sm text-slate-500">This takes a few seconds.</p>}
+          {camera && (
+            <p className="text-xs text-slate-500">
+              If the phone says <i>"low memory"</i>: take the photo with the normal camera app, then tap <b>Choose from gallery</b>.
+            </p>
+          )}
         </div>
       )}
 

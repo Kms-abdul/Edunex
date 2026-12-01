@@ -152,3 +152,19 @@ def test_permissions(env, paper):
     r = env["c"].post("/api/enquiry/form-scan", headers=env["h"]("nobody"), content_type="multipart/form-data",
                       data={"file": (io.BytesIO(b"x"), "a.jpg")})
     assert r.status_code == 403
+
+
+def test_old_database_says_run_upgrade(env, paper):
+    """New code on a database that was not upgraded: a plain message instead of a bare error 500."""
+    from extensions import db
+    eid = _enquiry(env, student_name="Old Db Kid", contact="9848099911").get_json()["enquiry"]["id"]
+    with env["app"].app_context():
+        db.session.execute(db.text("ALTER TABLE enquiry_sequences RENAME COLUMN last_form_no TO old_form_no"))
+        db.session.commit()
+    try:
+        r = env["c"].post(f"/api/enquiry/{eid}/form-paper", headers=env["h"]("su"))
+        assert r.status_code == 503 and "flask db upgrade" in r.get_json()["error"]
+    finally:
+        with env["app"].app_context():
+            db.session.execute(db.text("ALTER TABLE enquiry_sequences RENAME COLUMN old_form_no TO last_form_no"))
+            db.session.commit()

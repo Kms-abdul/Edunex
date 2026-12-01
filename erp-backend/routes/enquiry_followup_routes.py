@@ -46,6 +46,9 @@ OPTION_KINDS = tuple(DEFAULT_OPTIONS)
 OTHER_REASON = "Other"
 
 
+from routes.enquiry_routes import register_database_errors  # noqa: E402
+register_database_errors(bp)
+
 @bp.errorhandler(UserError)
 def _user_error(e):
     return jsonify({"error": e.message, **e.extra}), e.status

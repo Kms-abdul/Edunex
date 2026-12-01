@@ -67,6 +67,32 @@ def _forbidden():
     return jsonify({"error": "You do not have access to this. Ask your school admin."}), 403
 
 
+_OUT_OF_DATE = ("no such column", "unknown column", "no such table", "doesn't exist", "does not exist",
+                "data truncated", "invalid input value for enum")
+
+
+def database_error(ex):
+    """A column / table / choice the new code needs is not in the database yet (migration not run):
+    say so plainly instead of a bare error 500. Any other database error stays an error 500."""
+    db.session.rollback()
+    text = str(getattr(ex, "orig", ex)).lower()
+    if any(k in text for k in _OUT_OF_DATE):
+        current_app.logger.error("Database is not up to date: %s", ex)
+        return jsonify({"error": "The database is not up to date for this version. On the server run: "
+                                 "flask db upgrade  (then restart the backend)."}), 503
+    current_app.logger.exception("Database error")
+    return jsonify({"error": "Something went wrong on the server. Please try again."}), 500
+
+
+def register_database_errors(blueprint):
+    from sqlalchemy.exc import DataError, OperationalError, ProgrammingError
+    for exc in (OperationalError, ProgrammingError, DataError):
+        blueprint.register_error_handler(exc, database_error)
+
+
+register_database_errors(bp)
+
+
 # --------------------------------------------------------------------------- input checks
 _NAME_RE = re.compile(r"[^\W\d_]+(?:[ .'\-]+[^\W\d_]+)*\.?")
 
