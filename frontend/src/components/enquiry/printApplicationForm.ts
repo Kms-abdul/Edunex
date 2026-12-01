@@ -44,9 +44,12 @@ export const applicationFormHtml = async (paper: FormPaper) => {
   const lastY = Math.max(...L.fields.map(f => f.y)) + 14;
   return `<!doctype html><html><head><meta charset="utf-8"><title>Application form ${esc(info.enquiry_no)}</title>
 <style>
-  @page { size: A4; margin: 0 }
+  @page { size: A4 portrait; margin: 0 }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }
-  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #111 }
+  html, body { margin: 0; padding: 0 }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111 }
+  .tip { display: none }
+  @media print { html, body { width: ${P.w}mm; height: ${P.h}mm } .page { margin: 0; box-shadow: none; page-break-after: avoid } }
   .page { position: relative; width: ${P.w}mm; height: ${P.h}mm; margin: 0 auto; background: #fff; overflow: hidden }
   .mark { position: absolute; background: #000 }
   .box { position: absolute; border: 0.3mm solid #222; background: #fff }
@@ -63,8 +66,13 @@ export const applicationFormHtml = async (paper: FormPaper) => {
   .sign { position: absolute; left: ${P.margin}mm; width: ${P.w - 2 * P.margin}mm; font-size: 9pt; display: flex; justify-content: space-between }
   .sign span { border-top: 0.3mm solid #333; padding-top: 1mm; width: 60mm; text-align: center }
   .office { position: absolute; left: ${P.margin}mm; width: ${P.w - 2 * P.margin}mm; font-size: 8pt; color: #555; border-top: 0.3mm dashed #999; padding-top: 1.5mm }
-  @media screen { body { background: #e5e7eb; padding: 8mm 0 } .page { box-shadow: 0 2px 10px rgba(0,0,0,.2) } }
-</style></head><body><div class="page">
+  @media screen { body { background: #e5e7eb; padding: 0 0 8mm } .page { box-shadow: 0 2px 10px rgba(0,0,0,.2) }
+    .tip { display: block; max-width: ${P.w}mm; margin: 0 auto 6mm; padding: 10px 14px; background: #fff7ed; border: 1px solid #fdba74;
+           border-radius: 8px; font-size: 14px; line-height: 1.5 } }
+</style></head><body>
+<div class="tip"><b>Print settings:</b> Paper <b>A4</b> · Layout <b>Portrait</b> · Margins <b>None</b> · Scale <b>100%</b>
+(turn off "Fit to page"). The four black corner squares must be printed.</div>
+<div class="page">
 ${L.marks.map(m => `<div class="mark" style="left:${mm(m.x)};top:${mm(m.y)};width:${mm(m.size)};height:${mm(m.size)}"></div>`).join('')}
 <div class="hdr"><h1>${esc(info.school_name || 'School')}</h1><h2>Application for admission · ${esc(info.branch_name || '')}</h2></div>
 <img src="${qr}" alt="" style="position:absolute;left:${mm(L.qr.x)};top:${mm(L.qr.y)};width:${mm(L.qr.size)};height:${mm(L.qr.size)}">
