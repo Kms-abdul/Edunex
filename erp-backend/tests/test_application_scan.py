@@ -168,3 +168,16 @@ def test_old_database_says_run_upgrade(env, paper):
         with env["app"].app_context():
             db.session.execute(db.text("ALTER TABLE enquiry_sequences RENAME COLUMN old_form_no TO last_form_no"))
             db.session.commit()
+
+
+def test_phone_photo_stored_sideways_is_turned(env, paper):
+    """Phones often save the picture sideways with an EXIF 'rotate' note; the reader must follow it."""
+    PIL = pytest.importorskip("PIL.Image")
+    jpg = _photo(_draw(paper["layout"], paper["print_id"], {"gender": "Boy"}))
+    img = PIL.open(io.BytesIO(jpg)).rotate(90, expand=True)       # stored sideways ...
+    exif = PIL.Exif()
+    exif[0x0112] = 6                                               # ... with "turn 90 degrees to view"
+    out = io.BytesIO()
+    img.save(out, "JPEG", exif=exif.tobytes(), quality=90)
+    r = _scan(env, out.getvalue())
+    assert r.status_code == 200 and {f["key"]: f["value"] for f in r.get_json()["fields"]}["gender"] == "Boy"

@@ -131,6 +131,9 @@ def scan_form(current_user):
         raise UserError(str(ex), status=422)
     except UserError:
         raise
+    except ImportError as ex:  # a package the reader needs is not installed on this server
+        current_app.logger.exception("Form reading failed")
+        raise UserError(f"Form reading is not installed on this server. Missing: {ex.name or ex}.", status=501)
     except Exception:
         current_app.logger.exception("Form reading failed")
         raise UserError("The photo could not be read. Take it again in good light, straight from above.", status=422)

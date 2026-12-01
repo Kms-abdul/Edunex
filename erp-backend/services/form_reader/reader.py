@@ -69,20 +69,18 @@ def _model():
 
 # --------------------------------------------------------------------------- picture -> straight page
 def load_gray(data: bytes):
-    from PIL import Image, ImageOps
-    try:
-        img = Image.open(io.BytesIO(data))
-        img = ImageOps.exif_transpose(img)  # phone photos are often stored sideways
-        img = img.convert("L")
-    except Exception:
+    """Photo bytes -> grey picture. OpenCV also turns phone photos the right way up (their EXIF rotation)."""
+    import cv2
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) if data else None
+    if img is None:
         raise ReadError("This file is not a photo. Please take a photo (JPG / PNG) of the form.")
-    longest = max(img.size)
+    longest = max(img.shape)
     if longest > 3600:
         s = 3600 / longest
-        img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
-    if min(img.size) < 600:
+        img = cv2.resize(img, (int(img.shape[1] * s), int(img.shape[0] * s)), interpolation=cv2.INTER_AREA)
+    if min(img.shape) < 600:
         raise ReadError("The photo is too small. Take it closer, with the whole form inside.")
-    return np.array(img)
+    return img
 
 
 def flatten_light(gray, k):
