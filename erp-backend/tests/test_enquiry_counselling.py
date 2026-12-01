@@ -341,3 +341,24 @@ def test_call_update_form_taken_then_submitted(cenv):
     eid2 = r.get_json()["enquiry"]["id"]
     r = c.post(f"/api/enquiry/{eid2}/followups", json={"outcome": "FORM_SUBMITTED", "fee_amount": 500}, headers=h("su"))
     assert r.status_code == 201 and r.get_json()["call"]["status"] == "FORM_TAKEN"
+
+
+def test_one_parent_at_a_time(cenv):
+    """A counsellor with two parents cannot start (or finish) the second while talking to the first."""
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    c.put("/api/enquiry/settings", headers=h("su"), json={"branch_id": A, "settings": {"max_parents_per_counsellor": 2}})
+    _state(cenv, "c2", "AWAY")
+    _state(cenv, "c1", "AVAILABLE")
+    for q in _me(cenv, "c1")["queue"]:
+        c.post(f"/api/enquiry/visits/{q['id']}/left", headers=h("c1"))
+    cenv["qr"] = c.get("/api/enquiry/qr", query_string={"branch_id": A}, headers=h("su")).get_json()["token"]
+    _qr(cenv, name="One First", mobile="9848111111")
+    _qr(cenv, name="Two Second", mobile="9848111122")
+    first, second = _me(cenv, "c1")["queue"][:2]
+    assert c.post(f"/api/enquiry/visits/{first['id']}/start", headers=h("c1")).status_code == 200
+    r = c.post(f"/api/enquiry/visits/{second['id']}/start", headers=h("c1"))
+    assert r.status_code == 409 and "One First" in r.get_json()["error"]
+    assert _finish(cenv, "c1", second["id"], outcome="FOLLOW_UP").status_code == 409
+    assert _finish(cenv, "c1", first["id"], outcome="FOLLOW_UP").status_code == 200
+    assert c.post(f"/api/enquiry/visits/{second['id']}/start", headers=h("c1")).status_code == 200
+    c.put("/api/enquiry/settings", headers=h("su"), json={"branch_id": A, "settings": {"max_parents_per_counsellor": 1}})

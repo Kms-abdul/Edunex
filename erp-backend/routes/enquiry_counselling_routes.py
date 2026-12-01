@@ -633,12 +633,26 @@ def _visit_for_action(user, visit_id, allow_reception=False):
     return v, branch
 
 
+def _talking_with_other(v):
+    """The counsellor is already counselling another parent (only one at a time)."""
+    return (EnquiryVisit.query.filter(EnquiryVisit.counsellor_id == v.counsellor_id, EnquiryVisit.status == "IN_PROGRESS",
+                                      EnquiryVisit.id != v.id).first() if v.counsellor_id else None)
+
+
+def _one_at_a_time(v):
+    other = _talking_with_other(v)
+    if other:
+        name = other.enquiry.student_name if other.enquiry else "the current parent"
+        raise UserError(f"Finish {name} first. You can talk to one parent at a time.", status=409)
+
+
 @bp.route("/api/enquiry/visits/<int:visit_id>/start", methods=["POST"])
 @token_required
 def start_counselling(current_user, visit_id):
     v, _ = _visit_for_action(current_user, visit_id)
     if v.status != "ASSIGNED":
         raise UserError("This parent is not waiting for you.", status=409)
+    _one_at_a_time(v)
     v.status, v.started_at, v.updated_by = "IN_PROGRESS", _utcnow(), current_user.user_id
     db.session.commit()
     return jsonify({"message": "Started.", "visit": visit_dict(v, _names_for([v]))})
@@ -756,6 +770,8 @@ def finish_counselling(current_user, visit_id):
     v, branch = _visit_for_action(current_user, visit_id)
     if v.status not in ("ASSIGNED", "IN_PROGRESS"):
         raise UserError("This visit is already finished.", status=409)
+    if v.status == "ASSIGNED":
+        _one_at_a_time(v)  # finishing without Start is fine, but not while talking to someone else
     e = Enquiry.query.filter_by(id=v.enquiry_id).with_for_update().first()
     if e.status == "CANCELLED":
         raise UserError("This enquiry is cancelled.", status=409)

@@ -42,6 +42,8 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
   if (error && !me) return <ErrorState message={error} onRetry={load} />;
   if (!me) return <LoadingState label="Loading your parents…" />;
   const available = me.state === 'AVAILABLE';
+  // One parent at a time: while talking to one, the others wait for their turn
+  const talking = me.queue.find(v => v.status === 'IN_PROGRESS') || null;
 
   return (
     // On phones the parents given to me come first; my status card follows (compact)
@@ -79,16 +81,16 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
           description={available ? 'A new parent will appear here by itself.' : 'Tap "I am available" to get parents.'} /></div>
       ) : (
         <ul className="order-1 sm:order-none grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {me.queue.map(v => (
-            <li key={v.id} className={`card p-4 ${v.status === 'IN_PROGRESS' ? 'border-brand-300' : ''}`}>
+          {me.queue.map(v => { const waitTurn = !!talking && talking.id !== v.id; return (
+            <li key={v.id} className={`card p-4 ${v.status === 'IN_PROGRESS' ? 'border-brand-300' : ''} ${waitTurn ? 'opacity-80' : ''}`}>
               <div className="flex items-start justify-between gap-2">
                 <button type="button" className="min-w-0 text-left" onClick={() => onOpen(v.enquiry_id)}>
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{v.enquiry_no} · {VISIT_PURPOSE_LABEL[v.purpose]}</p>
                   <p className="text-lg font-semibold text-slate-900">{v.student_name} <span className="font-normal text-slate-500">· Class {v.class_name}</span></p>
                   <p className="text-sm text-slate-600">{v.guardian_name}</p>
                 </button>
-                <Badge className="shrink-0 whitespace-nowrap" tone={v.status === 'IN_PROGRESS' ? 'brand' : 'warning'}>
-                  {v.status === 'IN_PROGRESS' ? 'Talking' : `Waiting ${minutesText(v.waiting_minutes)}`}
+                <Badge className="shrink-0 whitespace-nowrap" tone={v.status === 'IN_PROGRESS' ? 'brand' : waitTurn ? 'neutral' : 'warning'}>
+                  {v.status === 'IN_PROGRESS' ? 'Talking' : waitTurn ? `Next · ${minutesText(v.waiting_minutes)}` : `Waiting ${minutesText(v.waiting_minutes)}`}
                 </Badge>
               </div>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
@@ -98,14 +100,17 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
                 {v.fee && <span>Fee: <b>{rupees(v.fee.amount)}</b> ({v.fee.status === 'HELD' ? 'with counsellor' : v.fee.status.toLowerCase()})</span>}
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
-                {v.status === 'ASSIGNED' && <Button icon={<Play className="w-4 h-4" />} onClick={() => start(v)}>Start</Button>}
-                <Button variant={v.status === 'ASSIGNED' ? 'secondary' : 'primary'} onClick={() => setFinishing(v)}>Finish</Button>
+                {waitTurn && (
+                  <p className="w-full text-sm text-slate-600">Finish <b>{talking!.student_name}</b> first. You can talk to one parent at a time.</p>
+                )}
+                {v.status === 'ASSIGNED' && <Button icon={<Play className="w-4 h-4" />} disabled={waitTurn} onClick={() => start(v)}>Start</Button>}
+                <Button variant={v.status === 'ASSIGNED' ? 'secondary' : 'primary'} disabled={waitTurn} onClick={() => setFinishing(v)}>Finish</Button>
                 <Button variant="secondary" icon={<FileText className="w-4 h-4" />} onClick={() => printEnquiryApplicationForm(v.enquiry_id, branchId)}>Print form</Button>
                 <a href={`tel:${v.contact}`} className="btn-secondary min-h-[44px]"><Phone className="w-4 h-4" /> Call</a>
                 <Button variant="ghost" onClick={() => left(v)}>Parent left</Button>
               </div>
             </li>
-          ))}
+          ); })}
         </ul>
       )}
 
