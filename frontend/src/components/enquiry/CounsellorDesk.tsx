@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Phone, Play, UserCheck, UserX, Wallet } from 'lucide-react';
+import { FileText, Phone, Play, UserCheck, UserX, Wallet } from 'lucide-react';
 import { Badge, Button, EmptyState, ErrorState, LoadingState, confirmDialog, notify } from '../ui';
 import { CounsellorMe, STATUS_LABEL, VISIT_PURPOSE_LABEL, VisitRow, counsellingApi, errorText, minutesText, rupees } from './enquiryApi';
 import CounsellingFinishSheet from './CounsellingFinishSheet';
+import { printEnquiryApplicationForm } from './printApplicationFormFor';
 
 /**
  * Counsellor's screen: "I am available", the parents given to me, Start, and the result.
@@ -98,6 +99,7 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
               <div className="mt-3 flex flex-wrap gap-2">
                 {v.status === 'ASSIGNED' && <Button icon={<Play className="w-4 h-4" />} onClick={() => start(v)}>Start</Button>}
                 <Button variant={v.status === 'ASSIGNED' ? 'secondary' : 'primary'} onClick={() => setFinishing(v)}>Finish</Button>
+                <Button variant="secondary" icon={<FileText className="w-4 h-4" />} onClick={() => printEnquiryApplicationForm(v.enquiry_id, branchId)}>Print form</Button>
                 <a href={`tel:${v.contact}`} className="btn-secondary min-h-[44px]"><Phone className="w-4 h-4" /> Call</a>
                 <Button variant="ghost" onClick={() => left(v)}>Parent left</Button>
               </div>

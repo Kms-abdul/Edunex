@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, DoorOpen, MessageCircle, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Ban, DoorOpen, FileText, MessageCircle, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
 import { ActionBar, Badge, Button, ErrorState, LoadingState, confirmDialog, notify } from '../ui';
 import {
   APPLICATION_STATUS_LABEL, HistoryItem, SLOT_LABEL, STATUS_LABEL, counsellingApi, dayName, errorText, followupApi, niceDate,
@@ -9,6 +9,7 @@ import CallUpdateSheet from './CallUpdateSheet';
 import SendFormSheet from './SendFormSheet';
 import EditEnquirySheet from './EditEnquirySheet';
 import CancelEnquirySheet from './CancelEnquirySheet';
+import { printEnquiryApplicationForm } from './printApplicationFormFor';
 
 type HistoryData = Awaited<ReturnType<typeof followupApi.history>> & {
   details: {
@@ -186,6 +187,11 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
         {data.can_edit && <Button variant="secondary" icon={<Pencil className="w-4 h-4" />} onClick={() => setEditing(true)}>Edit</Button>}
         {data.can_reopen && <Button variant="secondary" icon={<RotateCcw className="w-4 h-4" />} onClick={reopen}>{cancelled ? 'Restore' : 'Reopen'}</Button>}
         {canSendForm && <Button icon={<MessageCircle className="w-4 h-4" />} onClick={() => setSendingForm(true)}>Send admission form</Button>}
+        {!cancelled && e.status !== 'ADMITTED' && (
+          <Button variant="secondary" icon={<FileText className="w-4 h-4" />} onClick={() => printEnquiryApplicationForm(enquiryId, branchId)}>
+            Print application form
+          </Button>
+        )}
         {data.can_visit && !c?.open_visit && <Button variant="secondary" icon={<DoorOpen className="w-4 h-4" />} onClick={cameAgain}>Parent came again</Button>}
         {data.can_call && <Button icon={<PencilLine className="w-4 h-4" />} onClick={() => setUpdating(true)}>Update call</Button>}
       </ActionBar>

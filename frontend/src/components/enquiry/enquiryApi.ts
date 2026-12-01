@@ -87,6 +87,8 @@ export interface EnquiryRow {
   /** Details changed after the paper was printed */
   needs_reprint?: boolean;
   match?: 'aadhaar' | 'phone';
+  form_no?: string | null;
+  source?: 'RECEPTION' | 'QR' | 'PHONE';
   print?: PrintData;
 }
 
