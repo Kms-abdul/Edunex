@@ -154,11 +154,15 @@ const ReadFormSheet: React.FC<{ branchId: number; onClose: () => void; onSaved: 
             </Button>
           </div>
           {reading && <p className="text-sm text-slate-500">This takes a few seconds.</p>}
-          {camera && (
-            <p className="text-xs text-slate-500">
-              If the phone says <i>"low memory"</i>: take the photo with the normal camera app, then tap <b>Choose from gallery</b>.
+          {camera && (inPageCameraWorks() ? (
+            <p className="text-xs text-slate-500">The camera opens here, inside this page.</p>
+          ) : (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              On this address (http) the phone opens its camera app, and Android may close the browser with
+              <i> "low memory"</i>. If that happens: take the photo with the camera app first, then tap <b>Choose from gallery</b>.
+              On an <b>https</b> address the camera opens inside this page and this does not happen.
             </p>
-          )}
+          ))}
         </div>
       )}
 

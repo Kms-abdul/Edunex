@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import basicSsl from '@vitejs/plugin-basic-ssl';
 import path from 'path';
 
 export default defineConfig(({ mode }) => {
@@ -8,7 +9,10 @@ export default defineConfig(({ mode }) => {
   return {
     base: '/', // 🔥 VERY IMPORTANT FOR NGINX ROOT SERVING
 
-    plugins: [react()],
+    // `npm run dev:https`: the dev server on https (a local certificate) so phones may open the camera
+    // inside the page ("Read a filled form"); on plain http Android opens the camera app and can close
+    // the browser for low memory. The normal `npm run dev` is unchanged.
+    plugins: [react(), ...(mode === 'https' ? [basicSsl()] : [])],
 
     resolve: {
       alias: {
