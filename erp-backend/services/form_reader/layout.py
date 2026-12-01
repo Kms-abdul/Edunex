@@ -14,10 +14,10 @@ CHOICE_STEP = 18.0
 MARK = 7.0
 ROW_H_MIN, ROW_H_MAX = 13.5, 17.0   # rows spread out to fill the A4 page (bigger boxes when there is room)
 TOP = 62.0
-LAST_ROW_Y = 250.0
+LAST_ROW_Y = 236.0   # below: signatures, the office box and the school address
 HALF_X = PAGE_W / 2 + 2
 QR = {"x": PAGE_W - MARGIN - 25.0, "y": 19.0, "size": 25.0}
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 
 # Corner squares (top-left of each), in order TL, TR, BL, BR
 MARKS = [(MARGIN - 4, 8.0), (PAGE_W - MARGIN + 4 - MARK, 8.0),

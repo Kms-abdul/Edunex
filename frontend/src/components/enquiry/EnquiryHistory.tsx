@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, DoorOpen, FileText, MessageCircle, MoreHorizontal, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Ban, DoorOpen, FileText, MoreHorizontal, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
 import { ActionBar, Badge, Button, ErrorState, LoadingState, confirmDialog, notify } from '../ui';
 import {
   APPLICATION_STATUS_LABEL, HistoryItem, SLOT_LABEL, STATUS_LABEL, counsellingApi, dayName, errorText, followupApi, niceDate,
@@ -7,7 +7,6 @@ import {
 } from './enquiryApi';
 import CallUpdateSheet from './CallUpdateSheet';
 import Sheet from '../cash/Sheet';
-import SendFormSheet from './SendFormSheet';
 import EditEnquirySheet from './EditEnquirySheet';
 import CancelEnquirySheet from './CancelEnquirySheet';
 import { printEnquiryApplicationForm } from './printApplicationFormFor';
@@ -62,7 +61,6 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
   const [reasons, setReasons] = useState<string[]>([]);
   const [callResults, setCallResults] = useState<string[]>([]);
   const [updating, setUpdating] = useState(false);
-  const [sendingForm, setSendingForm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -101,8 +99,6 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
     ...(data.events || []).filter(ev => ev.at).map(ev => ({ type: 'event' as const, at: ev.at as string, kind: ev.kind, text: ev.text, by: ev.by })),
   ].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 
-  const canSendForm = (e.status === 'JOINED' || e.status === 'FORM_TAKEN') && data.application?.status !== 'ADMITTED'
-    && data.application?.status !== 'SUBMITTED';
   const c = data.counselling;
   const cameAgain = async () => {
     try { notify.success((await counsellingApi.cameAgain(enquiryId)).message); load(); } catch (err) { notify.error(errorText(err)); }
@@ -117,11 +113,10 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
     ...(!cancelled && e.status !== 'ADMITTED' ? [{ key: 'form', label: 'Print application form', icon: <FileText className="w-4 h-4" />,
       onClick: () => printEnquiryApplicationForm(enquiryId, branchId) }] : []),
     ...(data.can_visit && !c?.open_visit ? [{ key: 'visit', label: 'Parent came again', icon: <DoorOpen className="w-4 h-4" />, onClick: cameAgain }] : []),
-    ...(canSendForm ? [{ key: 'send', label: 'Send admission form', icon: <MessageCircle className="w-4 h-4" />, onClick: () => setSendingForm(true), main: true }] : []),
     ...(data.can_call ? [{ key: 'call', label: 'Update call', icon: <PencilLine className="w-4 h-4" />, onClick: () => setUpdating(true), main: true }] : []),
   ];
-  // On phones one big button: the call update if there is one, else the online form, else the first action
-  const mainAction = actions.find(a => a.key === 'call') || actions.find(a => a.main) || actions[0];
+  // On phones one big button: the call update if there is one, else the first action
+  const mainAction = actions.find(a => a.key === 'call') || actions[0];
 
   return (
     <div className="space-y-4">
@@ -233,7 +228,7 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
 
       {updating && (
         <CallUpdateSheet call={e} today={today} reasons={reasons} callResults={callResults} onClose={() => setUpdating(false)}
-          onSaved={row => { setUpdating(false); load(); if (row.status === 'JOINED') setSendingForm(true); }} />
+          onSaved={() => { setUpdating(false); load(); }} />
       )}
       {editing && (
         <EditEnquirySheet branchId={branchId} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); load(); }}
@@ -244,7 +239,6 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
         <CancelEnquirySheet enquiryId={enquiryId} title={`${d.enquiry_no} · ${d.student_name}`} onClose={() => setCancelling(false)}
           onDone={() => { setCancelling(false); load(); }} />
       )}
-      {sendingForm && <SendFormSheet enquiryId={enquiryId} studentName={d.student_name} onClose={() => { setSendingForm(false); load(); }} />}
     </div>
   );
 };

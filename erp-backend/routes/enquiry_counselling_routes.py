@@ -687,6 +687,66 @@ def _paper_application(e, user):
     return a
 
 
+FORM_OUTCOMES = ("FORM_TAKEN", "FORM_FILLED", "FORM_SUBMITTED")
+
+
+def form_fee_due(e, settings):
+    fee_row = EnquiryFeeCollection.query.filter_by(enquiry_id=e.id).first()
+    return settings["application_fee"] > 0 and (fee_row is None or fee_row.status == "RETURNED"), fee_row
+
+
+def apply_form_result(e, outcome, data, user, settings):
+    """Application form taken (bring it back later) or submitted (filled form received, whether or not
+    it was taken before). Used by the counsellor screen and by a call update. Returns the message."""
+    from routes.enquiry_routes import ensure_form_no
+    today, now = local_today(), _utcnow()
+    fee_due, fee_row = form_fee_due(e, settings)
+    form_no = ensure_form_no(e)  # given by the ERP; the same number if the form was printed before
+    fee = _clean_fee(data, settings, required=fee_due)
+    if fee:
+        if fee_row is None:
+            fee_row = EnquiryFeeCollection(school_id=e.school_id, branch_id=e.branch_id, enquiry_id=e.id,
+                                           created_by=user.user_id)
+            db.session.add(fee_row)
+        elif fee_row.status == "RECEIPTED":
+            raise UserError("The application fee is already receipted.", status=409)
+        fee_row.amount, fee_row.payment_mode, fee_row.transaction_ref = fee["amount"], fee["payment_mode"], fee["transaction_ref"]
+        fee_row.collected_by, fee_row.collected_at, fee_row.status = user.user_id, now, "HELD"
+    e.form_taken_at = e.form_taken_at or now
+    e.status, e.next_call_slot = "FORM_TAKEN", None
+    e.closed_at = e.close_reason = None
+    if outcome == "FORM_TAKEN":
+        expected = parse_date(data.get("expected_date"), "date") or today + timedelta(days=settings["form_return_days"])
+        if expected < today or expected > today + timedelta(days=120):
+            raise UserError("Please choose when the parent will bring the form (within 4 months).", field="expected_date")
+        e.form_expected_date = expected
+        e.next_follow_up_date = expected + timedelta(days=1)  # call if the form has not come back by then
+        message = f"Form {form_no} given. We will remind you if it is not back by {expected.strftime('%d %b')}."
+    else:
+        _paper_application(e, user)
+        e.form_expected_date, e.next_follow_up_date = None, None
+        message = f"Form {form_no} received. It is in 'Admission forms' to be entered as a new student."
+    if fee:
+        message += f" Fee Rs {fee['amount']:,.0f} is with {user.username} until the receipt is made."
+    return message
+
+
+@bp.route("/api/enquiry/<int:enquiry_id>/form-status", methods=["GET"])
+@token_required
+def form_status(current_user, enquiry_id):
+    """What the 'form taken / submitted' choice needs: is a fee to be collected, the form number."""
+    e = db.session.get(Enquiry, enquiry_id)
+    if not e:
+        raise UserError("This enquiry was not found.", status=404)
+    branch = resolve_branch(current_user, e.branch_id)
+    s = get_settings(branch.school_id)
+    due, fee_row = form_fee_due(e, s)
+    return jsonify({"form_no": e.form_no, "form_taken": bool(e.form_taken_at), "fee_due": due,
+                    "application_fee": s["application_fee"], "form_return_days": s["form_return_days"],
+                    "fee": _fee_dict(fee_row, _user_names([fee_row.collected_by])) if fee_row else None,
+                    "today": local_today().isoformat()})
+
+
 @bp.route("/api/enquiry/visits/<int:visit_id>/finish", methods=["POST"])
 @token_required
 def finish_counselling(current_user, visit_id):
@@ -705,41 +765,10 @@ def finish_counselling(current_user, visit_id):
     today = local_today()
     now = _utcnow()
     note = re.sub(r"\s+", " ", str(data.get("note") or "")).strip()[:500] or None
-    fee_row = EnquiryFeeCollection.query.filter_by(enquiry_id=e.id).first()
-    fee_due = s["application_fee"] > 0 and (fee_row is None or fee_row.status == "RETURNED")
     message = "Saved."
 
-    if outcome in ("FORM_TAKEN", "FORM_FILLED", "FORM_SUBMITTED"):
-        if outcome == "FORM_SUBMITTED" and not (e.form_no or e.form_taken_at):
-            raise UserError("No form was given to this parent yet. Choose 'Form given' instead.", status=409)
-        from routes.enquiry_routes import ensure_form_no
-        form_no = ensure_form_no(e)  # given by the ERP; the same number if the form was printed before
-        fee = _clean_fee(data, s, required=fee_due)
-        if fee:
-            if fee_row is None:
-                fee_row = EnquiryFeeCollection(school_id=e.school_id, branch_id=e.branch_id, enquiry_id=e.id,
-                                               created_by=current_user.user_id)
-                db.session.add(fee_row)
-            elif fee_row.status == "RECEIPTED":
-                raise UserError("The application fee is already receipted.", status=409)
-            fee_row.amount, fee_row.payment_mode, fee_row.transaction_ref = fee["amount"], fee["payment_mode"], fee["transaction_ref"]
-            fee_row.collected_by, fee_row.collected_at, fee_row.status = current_user.user_id, now, "HELD"
-        e.form_taken_at = e.form_taken_at or now
-        e.status, e.next_call_slot = "FORM_TAKEN", None
-        e.closed_at = e.close_reason = None
-        if outcome == "FORM_TAKEN":
-            expected = parse_date(data.get("expected_date"), "date") or today + timedelta(days=s["form_return_days"])
-            if expected < today or expected > today + timedelta(days=120):
-                raise UserError("Please choose when the parent will bring the form (within 4 months).", field="expected_date")
-            e.form_expected_date = expected
-            e.next_follow_up_date = expected + timedelta(days=1)  # call if the form has not come back by then
-            message = f"Form {form_no} given. We will remind you if it is not back by {expected.strftime('%d %b')}."
-        else:
-            _paper_application(e, current_user)
-            e.form_expected_date, e.next_follow_up_date = None, None
-            message = "Form received. It is in 'Admission forms' to be entered as a new student."
-        if fee:
-            message += f" Fee Rs {fee['amount']:,.0f} is with you until the receipt is made."
+    if outcome in FORM_OUTCOMES:
+        message = apply_form_result(e, outcome, data, current_user, s)
     elif outcome == "FOLLOW_UP":
         next_date = parse_date(data.get("next_call_date"), "date") or today + timedelta(days=1)
         if next_date < today or next_date > today + timedelta(days=366):

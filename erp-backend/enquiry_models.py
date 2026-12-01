@@ -148,7 +148,10 @@ class EnquirySequence(db.Model, AuditMixin):
     )
 
 
-FOLLOWUP_OUTCOMES = ("CALL_LATER", "NO_ANSWER", "WILL_VISIT", "JOINED", "NOT_INTERESTED", "WRONG_NUMBER")
+# FORM_TAKEN / FORM_SUBMITTED: the application form was taken / the filled form was received.
+# JOINED ("Admission confirmed") is the older result, kept for earlier calls.
+FOLLOWUP_OUTCOMES = ("CALL_LATER", "NO_ANSWER", "WILL_VISIT", "JOINED", "NOT_INTERESTED", "WRONG_NUMBER",
+                     "FORM_TAKEN", "FORM_SUBMITTED")
 CALL_SLOTS = ("MORNING", "AFTERNOON", "EVENING")
 
 

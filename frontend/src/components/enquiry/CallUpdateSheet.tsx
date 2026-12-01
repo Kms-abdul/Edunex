@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import Sheet from '../cash/Sheet';
 import { Button, notify } from '../ui';
-import { CallRow, CallSlot, Outcome, SLOT_LABEL, addDays, dayName, errorText, followupApi } from './enquiryApi';
+import api from '../../api';
+import { CallRow, CallSlot, Outcome, SLOT_LABEL, addDays, dayName, errorText, followupApi, rupees } from './enquiryApi';
 
 // Built-in results. The admin can add more "call again" results in Settings (they work like "Call me later").
 const OUTCOMES: { id: Outcome; label: string; dot: string }[] = [
   { id: 'CALL_LATER', label: 'Call me later', dot: 'bg-brand-500' },
   { id: 'NO_ANSWER', label: 'Not answered', dot: 'bg-slate-400' },
   { id: 'WILL_VISIT', label: 'Will visit school', dot: 'bg-amber-500' },
-  { id: 'JOINED', label: 'Admission confirmed', dot: 'bg-emerald-500' },
+  { id: 'FORM_TAKEN', label: 'Application form taken', dot: 'bg-emerald-400' },
+  { id: 'FORM_SUBMITTED', label: 'Application form submitted', dot: 'bg-emerald-600' },
   { id: 'NOT_INTERESTED', label: 'Not interested', dot: 'bg-red-500' },
   { id: 'WRONG_NUMBER', label: 'Wrong number', dot: 'bg-slate-400' },
 ];
@@ -41,10 +43,24 @@ const CallUpdateSheet: React.FC<{
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Form taken / submitted: the fee (if still due) and the form number come from the server
+  const [form, setForm] = useState<{ form_no: string | null; fee_due: boolean; application_fee: number; form_return_days: number;
+    fee: { amount: number; collected_by: string | null } | null } | null>(null);
+  const [fee, setFee] = useState('');
+  const [mode, setMode] = useState<'Cash' | 'UPI' | 'Card' | 'Cheque'>('Cash');
+  const [ref, setRef] = useState('');
+  const isForm = outcome === 'FORM_TAKEN' || outcome === 'FORM_SUBMITTED';
+  useEffect(() => {
+    if (!isForm || form) return;
+    api.get(`/enquiry/${call.id}/form-status`).then(r => {
+      setForm(r.data);
+      setFee(r.data.application_fee ? String(r.data.application_fee) : '');
+    }).catch(err => setError(errorText(err)));
+  }, [isForm, form, call.id]);
 
   const choose = (o: Outcome, customLabel: string | null = null) => {
     setOutcome(o); setCustom(customLabel); setError(null); setReason('');
-    setDate(o === 'NO_ANSWER' ? addDays(today, 1) : '');
+    setDate(o === 'NO_ANSWER' ? addDays(today, 1) : o === 'FORM_TAKEN' ? addDays(today, form?.form_return_days || 7) : '');
     setSlot(null);
   };
 
@@ -60,11 +76,16 @@ const CallUpdateSheet: React.FC<{
     if (needsDate && !date) { setError(outcome === 'WILL_VISIT' ? 'Please choose the visit day.' : 'Please choose when to call again.'); return; }
     if (outcome === 'NOT_INTERESTED' && !reason) { setError('Please choose the reason.'); return; }
     if (reason === 'Other' && !note.trim()) { setError('Please write the reason in the note.'); return; }
+    if (isForm && form?.fee_due && !(Number(fee) > 0)) { setError('Please type the application fee received.'); return; }
+    if (isForm && form?.fee_due && mode !== 'Cash' && !ref.trim()) { setError('Please type the reference number.'); return; }
     setSaving(true); setError(null);
     try {
       const res = await followupApi.record(call.id, {
         outcome, next_call_date: date || undefined, next_call_slot: slot || undefined,
         reason: (custom || reason) || undefined, note: note.trim() || undefined,
+        ...(isForm ? { expected_date: outcome === 'FORM_TAKEN' ? date || undefined : undefined,
+          fee_amount: form?.fee_due ? fee : undefined, payment_mode: form?.fee_due ? mode : undefined,
+          transaction_ref: form?.fee_due ? ref.trim() || undefined : undefined } : {}),
       });
       notify.success(res.message);
       onSaved(res.call);
@@ -139,8 +160,37 @@ const CallUpdateSheet: React.FC<{
             </section>
           )}
 
-          {outcome === 'JOINED' && (
-            <p className="rounded-lg bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">The parent confirmed admission. This enquiry will be marked <b>Joined</b>.</p>
+          {isForm && (
+            <section className="space-y-3">
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                Application form number: <b>{form?.form_no || 'given automatically when you save'}</b>
+              </p>
+              {outcome === 'FORM_TAKEN' && (
+                <div>
+                  <label htmlFor="call-exp" className="mb-1.5 block text-sm font-medium text-slate-800">Will bring the form back by</label>
+                  <input id="call-exp" type="date" className="input" min={today} value={date} onChange={e => setDate(e.target.value)} />
+                  <p className="mt-1 text-xs text-slate-500">If it has not come back by then, it shows in Calls the next day.</p>
+                </div>
+              )}
+              {outcome === 'FORM_SUBMITTED' && (
+                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                  The filled form goes to <b>Admission forms</b>, to be added as a new student.
+                </p>
+              )}
+              {form?.fee_due && (
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                  <p className="text-sm font-medium text-slate-800">Application fee received <span className="text-red-600">*</span></p>
+                  <input className="input" inputMode="decimal" value={fee} onChange={e => setFee(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Fee amount" />
+                  <div className="flex flex-wrap gap-2">
+                    {(['Cash', 'UPI', 'Card', 'Cheque'] as const).map(m => <Chip key={m} active={mode === m} onClick={() => setMode(m)}>{m}</Chip>)}
+                  </div>
+                  {mode !== 'Cash' && <input className="input" maxLength={100} value={ref} onChange={e => setRef(e.target.value)} placeholder="Reference number" aria-label="Reference number" />}
+                </div>
+              )}
+              {form && !form.fee_due && form.fee && (
+                <p className="text-sm text-slate-600">Application fee {rupees(form.fee.amount)} already collected{form.fee.collected_by ? ` by ${form.fee.collected_by}` : ''}.</p>
+              )}
+            </section>
           )}
           {outcome === 'WRONG_NUMBER' && (
             <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-700">This enquiry will be closed. If you have the right number, add a new enquiry.</p>

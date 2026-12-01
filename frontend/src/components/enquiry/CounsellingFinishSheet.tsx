@@ -23,10 +23,10 @@ const CounsellingFinishSheet: React.FC<{
   const feePaid = visit.fee && visit.fee.status !== 'RETURNED';
   const today = me.today;
 
+  // Submitted works whether or not the form was taken before (e.g. the parent fills it on the second visit)
   const choices: { id: VisitOutcome; label: string; hint: string; dot: string }[] = [
-    ...(formAlreadyGiven ? [{ id: 'FORM_SUBMITTED' as VisitOutcome, label: 'Filled form received', hint: 'Parent brought the form back', dot: 'bg-emerald-600' }] : []),
-    { id: 'FORM_FILLED', label: formAlreadyGiven ? 'New form, filled now' : 'Form given, filled now', hint: 'Parent fills the form here', dot: 'bg-emerald-500' },
-    { id: 'FORM_TAKEN', label: formAlreadyGiven ? 'Will bring later' : 'Form given, bring later', hint: 'Parent takes the form home', dot: 'bg-emerald-300' },
+    { id: 'FORM_SUBMITTED', label: 'Application form submitted', hint: formAlreadyGiven ? 'Parent brought the filled form' : 'Form filled and handed in now', dot: 'bg-emerald-600' },
+    { id: 'FORM_TAKEN', label: formAlreadyGiven ? 'Will bring the form later' : 'Application form taken', hint: 'Parent takes the form home', dot: 'bg-emerald-300' },
     { id: 'FOLLOW_UP', label: 'Will think / update later', hint: 'No form yet, we call them', dot: 'bg-brand-500' },
     { id: 'DECLINED', label: 'Not joining', hint: 'Choose the reason', dot: 'bg-red-500' },
   ];
@@ -121,7 +121,7 @@ const CounsellingFinishSheet: React.FC<{
               <p className="mt-1 text-xs text-slate-500">If it has not come back by then, it shows in Calls the next day.</p>
             </section>
           )}
-          {(outcome === 'FORM_FILLED' || outcome === 'FORM_SUBMITTED') && (
+          {outcome === 'FORM_SUBMITTED' && (
             <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
               The form goes to <b>Admission forms</b>. The office enters it as a new student; then the fee receipt is made.
             </p>

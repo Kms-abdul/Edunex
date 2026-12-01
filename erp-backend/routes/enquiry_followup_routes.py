@@ -31,6 +31,7 @@ CLOSING_OUTCOMES = ("NOT_INTERESTED", "WRONG_NUMBER")
 OUTCOME_LABELS = {
     "CALL_LATER": "Call me later", "NO_ANSWER": "Not answered", "WILL_VISIT": "Will visit school",
     "JOINED": "Admission confirmed", "NOT_INTERESTED": "Not interested", "WRONG_NUMBER": "Wrong number",
+    "FORM_TAKEN": "Application form taken", "FORM_SUBMITTED": "Application form submitted",
 }
 DEFAULT_OPTIONS = {
     "REJECT_REASON": ["Fee too high", "Too far / no transport", "Joined another school",
@@ -297,8 +298,13 @@ def record_call(current_user, enquiry_id):
             raise UserError("Please write the reason in the note.", field="note")
     elif outcome == "WRONG_NUMBER":
         reason = "Wrong number"
+    elif outcome in ("FORM_TAKEN", "FORM_SUBMITTED"):
+        from routes.enquiry_counselling_routes import apply_form_result, get_settings
+        form_message = apply_form_result(e, outcome, data, current_user, get_settings(e.school_id))
 
     now = get_now()
+    if outcome in ("FORM_TAKEN", "FORM_SUBMITTED"):
+        next_date, slot = e.next_follow_up_date, None
     db.session.add(EnquiryFollowUp(
         school_id=e.school_id, branch_id=e.branch_id, enquiry_id=e.id, called_at=now,
         called_by=current_user.user_id, outcome=outcome, reason=reason, note=note,
@@ -309,7 +315,9 @@ def record_call(current_user, enquiry_id):
     e.last_called_by = current_user.user_id
     e.last_outcome = outcome
     e.updated_by = current_user.user_id
-    if outcome == "JOINED":
+    if outcome in ("FORM_TAKEN", "FORM_SUBMITTED"):
+        pass  # status, next call and the paper form were set by apply_form_result
+    elif outcome == "JOINED":
         e.status, e.next_follow_up_date, e.next_call_slot = "JOINED", None, None
         e.closed_at, e.close_reason = now, None
     elif outcome in CLOSING_OUTCOMES:
@@ -327,6 +335,8 @@ def record_call(current_user, enquiry_id):
         "NOT_INTERESTED": "Saved. The enquiry is closed.",
         "WRONG_NUMBER": "Saved. The enquiry is closed.",
     }
+    if outcome in ("FORM_TAKEN", "FORM_SUBMITTED"):
+        return jsonify({"message": form_message, "call": call_row(e, _user_names([e.last_called_by]))}), 201
     msg = messages.get(outcome) or f"Saved. Next call on {next_date.strftime('%d %b')}" + (f" ({slot.title()})" if slot else "") + "."
     return jsonify({"message": msg, "call": call_row(e, _user_names([e.last_called_by]))}), 201
 

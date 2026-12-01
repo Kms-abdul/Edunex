@@ -1,19 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, MessageCircle, ScanLine, UserPlus } from 'lucide-react';
+import { FileText, ScanLine, UserPlus } from 'lucide-react';
 import type { Page } from '../../App';
 import { useAuth } from '../../contexts/AuthContext';
 import { Badge, Button, EmptyState, ErrorState, LoadingState, notify } from '../ui';
 import {
   ADMISSION_PREFILL_KEY, APPLICATION_STATUS_LABEL, ApplicationRow, ApplicationStatus, applicationApi, errorText, niceDate,
 } from './enquiryApi';
-import SendFormSheet from './SendFormSheet';
 import ReadFormSheet from './ReadFormSheet';
 
 const TONE: Record<ApplicationStatus, 'warning' | 'brand' | 'success' | 'neutral'> = {
   SENT: 'warning', SUBMITTED: 'brand', ADMITTED: 'success', CANCELLED: 'neutral',
 };
 const FILTERS: { id: ApplicationStatus | ''; label: string }[] = [
-  { id: 'SUBMITTED', label: 'Form received' }, { id: 'SENT', label: 'Waiting for parent' },
+  { id: 'SUBMITTED', label: 'Form received' },
   { id: 'ADMITTED', label: 'Admitted' }, { id: '', label: 'All' },
 ];
 
@@ -25,7 +24,6 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
   const [data, setData] = useState<{ applications: ApplicationRow[]; counts: Partial<Record<ApplicationStatus, number>> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  const [resend, setResend] = useState<ApplicationRow | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
   const [readingForm, setReadingForm] = useState(false);
 
@@ -86,7 +84,7 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
         data.applications.length === 0 ? (
           <div className="card">
             <EmptyState title="Nothing here"
-              description={filter === 'SUBMITTED' ? 'Forms filled by parents appear here.' : 'After "Admission confirmed", send the parent the form from the call.'} />
+              description={filter === 'SUBMITTED' ? 'Forms filled by parents appear here.' : 'Filled paper forms appear here: from the counsellor ("Application form submitted") or "Read a filled form".'} />
           </div>
         ) : (
           <ul className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3">
@@ -114,21 +112,11 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
                   {a.has_aadhaar_doc && (
                     <Button size="sm" variant="secondary" icon={<FileText className="w-4 h-4" />} onClick={() => viewDoc(a)}>Aadhaar copy</Button>
                   )}
-                  {a.status === 'SENT' && (
-                    <Button size="sm" variant="secondary" icon={<MessageCircle className="w-4 h-4" />} onClick={() => setResend(a)}>
-                      Send again
-                    </Button>
-                  )}
                 </div>
               </li>
             ))}
           </ul>
         )}
-
-      {resend && (
-        <SendFormSheet enquiryId={resend.enquiry_id} studentName={resend.student_name}
-          onClose={() => { setResend(null); setReload(n => n + 1); }} />
-      )}
     </div>
   );
 };

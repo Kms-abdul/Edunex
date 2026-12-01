@@ -88,6 +88,8 @@ def _school_header(branch):
 @bp.route("/api/enquiry/<int:enquiry_id>/application", methods=["POST"])
 @token_required
 def send_application(current_user, enquiry_id):
+    # Forms are received on paper only (box-style form); the WhatsApp link is no longer offered
+    raise UserError("Admission forms are received on paper only. Print the application form instead.", status=410)
     if not (has_permission(current_user, PERM_FOLLOWUP, "write") or has_permission(current_user, PERM_ENQUIRY, "write")):
         return jsonify({"error": "You do not have access to this. Ask your school admin."}), 403
     e = db.session.get(Enquiry, enquiry_id)

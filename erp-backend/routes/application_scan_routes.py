@@ -62,13 +62,14 @@ def make_paper(current_user, enquiry_id):
                              printed_at=_now(), created_by=current_user.user_id)
     db.session.add(p)
     db.session.commit()
-    snap = e.quote_snapshot or {}
-    header = snap.get("header") or {}
+    from routes.enquiry_routes import print_header
+    header = print_header(e.branch) if e.branch else ((e.quote_snapshot or {}).get("header") or {})
     return jsonify({
         "print_id": p.id, "qr_text": f"EDX-APP:{p.id}", "layout": layout, "skipped": layout.get("skipped", []),
         "info": {"enquiry_no": e.enquiry_no, "form_no": e.form_no, "student_name": e.student_name,
                  "class_name": e.class_name, "academic_year": e.academic_year,
-                 "school_name": header.get("school_name"), "branch_name": header.get("branch_name")},
+                 "school_name": header.get("school_name"), "branch_name": header.get("branch_name"),
+                 "logo_url": header.get("logo_url"), "address": header.get("address"), "phone": header.get("phone")},
     }), 201
 
 

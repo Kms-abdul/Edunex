@@ -312,3 +312,32 @@ def test_dashboard_counsellor_table(cenv):
 def test_counsellor_can_open_the_module(cenv):
     r = cenv["c"].get("/api/enquiry/options", headers=cenv["h"]("c1"))
     assert r.status_code == 200 and r.json["branches"]
+
+
+def test_call_update_form_taken_then_submitted(cenv):
+    """Calls offer 'Application form taken' and 'Application form submitted' (instead of 'Admission confirmed').
+    Submitted works even when the form was never marked as taken."""
+    c, h = cenv["c"], cenv["h"]
+    r = c.post("/api/enquiry", headers=h("su"), json={"branch_id": cenv["ids"]["A"], "academic_year": "2027-2028",
+               "student_name": "Call Kid", "guardian_name": "Call Parent", "class_name": "5", "contact": "9848088811",
+               "custom": {cenv["board_key"]: "CBSE"}, "send_to_counsellor": False})
+    eid = r.get_json()["enquiry"]["id"]
+    st = c.get(f"/api/enquiry/{eid}/form-status", headers=h("su")).get_json()
+    assert st["fee_due"] and st["form_no"] is None and st["application_fee"] == 500
+    call = lambda **b: c.post(f"/api/enquiry/{eid}/followups", json=b, headers=h("su"))
+    assert call(outcome="FORM_TAKEN").status_code == 400                                       # fee not typed
+    r = call(outcome="FORM_TAKEN", fee_amount=500, payment_mode="Cash")
+    assert r.status_code == 201, r.get_json()
+    assert r.get_json()["call"]["status"] == "FORM_TAKEN" and "AF-2027-" in r.get_json()["message"]
+    r = call(outcome="FORM_SUBMITTED")                                                         # fee already paid
+    assert r.status_code == 201 and "received" in r.get_json()["message"]
+    hist = c.get(f"/api/enquiry/{eid}/followups", headers=h("su")).get_json()
+    assert [x["outcome_label"] for x in hist["history"]][:2] == ["Application form submitted", "Application form taken"]
+    assert hist["application"]["status"] == "SUBMITTED" and hist["application"]["channel"] == "PAPER"
+    # Second visit, form never taken before: submitted straight away (fee collected now)
+    r = c.post("/api/enquiry", headers=h("su"), json={"branch_id": cenv["ids"]["A"], "academic_year": "2027-2028",
+               "student_name": "Direct Kid", "guardian_name": "Direct Parent", "class_name": "5", "contact": "9848088822",
+               "custom": {cenv["board_key"]: "CBSE"}, "send_to_counsellor": False})
+    eid2 = r.get_json()["enquiry"]["id"]
+    r = c.post(f"/api/enquiry/{eid2}/followups", json={"outcome": "FORM_SUBMITTED", "fee_amount": 500}, headers=h("su"))
+    assert r.status_code == 201 and r.get_json()["call"]["status"] == "FORM_TAKEN"

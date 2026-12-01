@@ -173,7 +173,7 @@ export const discountLabel = (type: DiscountType, value: number) =>
   type === 'PERCENT' ? `${value}% off tuition fee` : type === 'AMOUNT' ? `${rupees(value)} off tuition fee` : '';
 
 /* ------------------------------------------------------------------ follow-up calls (step 2) */
-export type Outcome = 'CALL_LATER' | 'NO_ANSWER' | 'WILL_VISIT' | 'JOINED' | 'NOT_INTERESTED' | 'WRONG_NUMBER';
+export type Outcome = 'CALL_LATER' | 'NO_ANSWER' | 'WILL_VISIT' | 'JOINED' | 'NOT_INTERESTED' | 'WRONG_NUMBER' | 'FORM_TAKEN' | 'FORM_SUBMITTED';
 export type CallSlot = 'MORNING' | 'AFTERNOON' | 'EVENING';
 export type EnquiryStatus = 'NEW' | 'FOLLOW_UP' | 'FORM_TAKEN' | 'JOINED' | 'ADMITTED' | 'CLOSED' | 'CANCELLED';
 
@@ -303,7 +303,6 @@ export const whatsappUrl = (phone: string, text: string) => {
 };
 
 export const applicationApi = {
-  send: (enquiryId: number) => api.post<SentLink>(`/enquiry/${enquiryId}/application`).then(r => r.data),
   list: (branchId: number, status?: ApplicationStatus) =>
     api.get<{ applications: ApplicationRow[]; counts: Partial<Record<ApplicationStatus, number>> }>(
       '/enquiry/applications', { params: { branch_id: branchId, status } }).then(r => r.data),
