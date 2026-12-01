@@ -123,15 +123,15 @@ const VisitorsBoard: React.FC<{ branchId: number; onOpen: (enquiryId: number) =>
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2" role="tablist" aria-label="Show">
+        <div className="flex gap-2 overflow-x-auto -mx-4 px-4 pb-1 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible" role="tablist" aria-label="Show">
           {([['now', `At school now (${open.length})`], ['all', 'All today']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={filter === id} onClick={() => setFilter(id)}
-              className={`min-h-[44px] rounded-full border px-4 text-sm font-medium ${filter === id ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-700'}`}>
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-4 text-sm font-medium ${filter === id ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-700'}`}>
               {label}
             </button>
           ))}
         </div>
-        {data.can_manage && <Button variant="secondary" icon={<RotateCcw className="w-4 h-4" />} onClick={() => setCameAgain(true)}>Parent came again</Button>}
+        {data.can_manage && <Button className="w-full sm:w-auto" variant="secondary" icon={<RotateCcw className="w-4 h-4" />} onClick={() => setCameAgain(true)}>Parent came again</Button>}
       </div>
 
       {shown.length === 0 ? (
@@ -153,7 +153,7 @@ const VisitorsBoard: React.FC<{ branchId: number; onOpen: (enquiryId: number) =>
                   {(v.status === 'WAITING' || v.status === 'ASSIGNED') && (
                     <span className={`text-sm font-semibold ${v.too_long ? 'text-red-600' : 'text-slate-600'}`}>{minutesText(v.waiting_minutes)}</span>
                   )}
-                  <Badge tone={v.too_long ? 'danger' : TONE[v.status]}>{VISIT_STATUS_LABEL[v.status]}</Badge>
+                  <Badge className="shrink-0 whitespace-nowrap" tone={v.too_long ? 'danger' : TONE[v.status]}>{VISIT_STATUS_LABEL[v.status]}</Badge>
                 </div>
               </div>
               {data.can_manage && (v.status === 'WAITING' || v.status === 'ASSIGNED') && (

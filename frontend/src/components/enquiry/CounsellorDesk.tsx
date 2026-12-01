@@ -44,13 +44,14 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
   const available = me.state === 'AVAILABLE';
 
   return (
-    <div className="space-y-4">
+    // On phones the parents given to me come first; my status card follows (compact)
+    <div className="flex flex-col gap-4">
       {/* My status */}
-      <section className={`card p-4 sm:p-5 ${available ? 'border-emerald-300 bg-emerald-50/40' : ''}`} aria-label="My status">
+      <section className={`card p-4 sm:p-5 ${me.queue.length ? 'order-2 sm:order-none' : ''} ${available ? 'border-emerald-300 bg-emerald-50/40' : ''}`} aria-label="My status">
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-sm text-slate-600">My status</p>
-            <p className={`text-xl font-bold ${available ? 'text-emerald-700' : 'text-slate-700'}`}>
+            <p className={`text-base sm:text-xl font-bold ${available ? 'text-emerald-700' : 'text-slate-700'}`}>
               {available ? 'Available: new parents come to me' : 'Away: no new parents'}
             </p>
           </div>
@@ -59,9 +60,9 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
             <input className="input" maxLength={50} value={desk} onChange={e => setDesk(e.target.value)} placeholder="e.g. Desk 2" />
           </label>
           {available ? (
-            <Button variant="secondary" size="lg" icon={<UserX className="w-5 h-5" />} loading={busy} onClick={() => setState('AWAY')}>Go away</Button>
+            <Button className="w-full sm:w-auto" variant="secondary" size="lg" icon={<UserX className="w-5 h-5" />} loading={busy} onClick={() => setState('AWAY')}>Go away</Button>
           ) : (
-            <Button size="lg" icon={<UserCheck className="w-5 h-5" />} loading={busy} disabled={!me.can_take} onClick={() => setState('AVAILABLE')}>I am available</Button>
+            <Button className="w-full sm:w-auto" size="lg" icon={<UserCheck className="w-5 h-5" />} loading={busy} disabled={!me.can_take} onClick={() => setState('AVAILABLE')}>I am available</Button>
           )}
         </div>
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
@@ -74,10 +75,10 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
 
       {/* My parents */}
       {me.queue.length === 0 ? (
-        <div className="card"><EmptyState title={available ? 'No parent for you right now' : 'You are away'}
+        <div className="card order-1 sm:order-none"><EmptyState title={available ? 'No parent for you right now' : 'You are away'}
           description={available ? 'A new parent will appear here by itself.' : 'Tap "I am available" to get parents.'} /></div>
       ) : (
-        <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <ul className="order-1 sm:order-none grid grid-cols-1 gap-3 lg:grid-cols-2">
           {me.queue.map(v => (
             <li key={v.id} className={`card p-4 ${v.status === 'IN_PROGRESS' ? 'border-brand-300' : ''}`}>
               <div className="flex items-start justify-between gap-2">
@@ -86,7 +87,7 @@ const CounsellorDesk: React.FC<{ branchId: number; onOpen: (enquiryId: number) =
                   <p className="text-lg font-semibold text-slate-900">{v.student_name} <span className="font-normal text-slate-500">· Class {v.class_name}</span></p>
                   <p className="text-sm text-slate-600">{v.guardian_name}</p>
                 </button>
-                <Badge tone={v.status === 'IN_PROGRESS' ? 'brand' : 'warning'}>
+                <Badge className="shrink-0 whitespace-nowrap" tone={v.status === 'IN_PROGRESS' ? 'brand' : 'warning'}>
                   {v.status === 'IN_PROGRESS' ? 'Talking' : `Waiting ${minutesText(v.waiting_minutes)}`}
                 </Badge>
               </div>

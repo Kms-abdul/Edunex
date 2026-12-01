@@ -11,15 +11,15 @@ const PERIODS = [
 const Tile: React.FC<{ label: string; value: React.ReactNode; hint?: string; tone?: string; onClick?: () => void }> = ({ label, value, hint, tone = 'text-slate-900', onClick }) => {
   const body = (
     <>
-      <p className="text-sm text-slate-600">{label}</p>
-      <p className={`mt-1 text-3xl font-bold tabular-nums ${tone}`}>{value}</p>
+      <p className="text-[13px] sm:text-sm text-slate-600 leading-tight">{label}</p>
+      <p className={`mt-1 text-2xl sm:text-3xl font-bold tabular-nums ${tone}`}>{value}</p>
       {hint && <p className="mt-0.5 text-xs text-slate-500">{hint}</p>}
     </>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} className="card p-4 text-left hover:border-brand-300">{body}</button>
+    <button type="button" onClick={onClick} className="card p-3 sm:p-4 text-left hover:border-brand-300">{body}</button>
   ) : (
-    <div className="card p-4">{body}</div>
+    <div className="card p-3 sm:p-4">{body}</div>
   );
 };
 
@@ -55,10 +55,10 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Period">
+      <div className="flex gap-2 overflow-x-auto -mx-4 px-4 pb-1 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible" role="tablist" aria-label="Period">
         {PERIODS.map(p => (
           <button key={p.id} type="button" role="tab" aria-selected={period === p.id} onClick={() => setPeriod(p.id)}
-            className={`min-h-[44px] rounded-full border px-4 text-sm font-medium
+            className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-4 text-sm font-medium
               ${period === p.id ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
             {p.label}
           </button>
@@ -124,7 +124,7 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
             <section className="card p-4" aria-label="Counsellors">
               <h2 className="font-semibold text-slate-900">Counsellors</h2>
               {!data.counsellors || data.counsellors.length === 0 ? <p className="mt-2 text-sm text-slate-500">No counselling in this period.</p> : (
-                <table className="mt-2 w-full text-sm">
+                <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"><table className="mt-2 w-full min-w-[320px] text-sm">
                   <thead><tr className="text-left text-slate-500">
                     <th className="py-1.5 font-medium">Name</th><th className="py-1.5 text-right font-medium">Parents</th>
                     <th className="py-1.5 text-right font-medium">Forms</th><th className="py-1.5 text-right font-medium">Admitted</th>
@@ -140,7 +140,7 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               )}
             </section>
 
@@ -162,7 +162,7 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
             <section className="card p-4" aria-label="Calls by team member">
               <h2 className="font-semibold text-slate-900">Calls by team member</h2>
               {data.callers.length === 0 ? <p className="mt-2 text-sm text-slate-500">No calls in this period.</p> : (
-                <table className="mt-2 w-full text-sm">
+                <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"><table className="mt-2 w-full min-w-[320px] text-sm">
                   <thead><tr className="text-left text-slate-500"><th className="py-1.5 font-medium">Name</th><th className="py-1.5 text-right font-medium">Calls</th><th className="py-1.5 text-right font-medium">Joined</th></tr></thead>
                   <tbody>
                     {data.callers.map(c => (
@@ -173,7 +173,7 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               )}
             </section>
           </div>

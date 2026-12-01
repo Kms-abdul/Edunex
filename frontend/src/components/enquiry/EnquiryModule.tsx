@@ -155,21 +155,21 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
             )}
           </div>
           {tabs.length > 0 && (
-            <nav aria-label="Enquiry sections" className="mt-2 -mx-1 flex gap-1 overflow-x-auto">
+            <nav aria-label="Enquiry sections" className="mt-2 pb-2 sm:pb-0 grid grid-cols-4 gap-1 sm:-mx-1 sm:flex sm:overflow-x-auto">
               {tabs.map(t => {
                 const active = tab === t.id && !opened;
                 return (
                   <button key={t.id} type="button" aria-current={active ? 'page' : undefined}
                     onClick={() => { setOpened(null); setTab(t.id); }}
-                    className={`relative min-h-[44px] px-3 inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium transition-colors
-                      ${active ? 'text-brand-700' : 'text-slate-500 hover:text-slate-900'}`}>
+                    className={`relative min-h-[52px] sm:min-h-[44px] px-1 sm:px-3 flex flex-col sm:inline-flex sm:flex-row items-center justify-center gap-0.5 sm:gap-2 rounded-lg sm:rounded-none whitespace-nowrap text-[11px] sm:text-sm font-medium transition-colors
+                      ${active ? 'text-brand-700 bg-brand-50 sm:bg-transparent' : 'text-slate-500 hover:text-slate-900'}`}>
                     <span className={active ? 'text-brand-600' : 'text-slate-400'}>{t.icon}</span>
-                    <span className="sm:hidden">{t.short}</span>
+                    <span className="sm:hidden leading-tight">{t.short}</span>
                     <span className="hidden sm:inline">{t.label}</span>
                     {t.id === 'calls' && callsDue > 0 && (
-                      <span className="rounded-full bg-red-100 px-1.5 text-xs font-semibold text-red-700 tabular-nums">{callsDue}</span>
+                      <span className="absolute right-1 top-1 sm:static rounded-full bg-red-100 px-1.5 text-[10px] sm:text-xs font-semibold text-red-700 tabular-nums">{callsDue}</span>
                     )}
-                    <span className={`absolute inset-x-2 bottom-0 h-0.5 rounded-full ${active ? 'bg-brand-600' : 'bg-transparent'}`} />
+                    <span className={`hidden sm:block absolute inset-x-2 bottom-0 h-0.5 rounded-full ${active ? 'bg-brand-600' : 'bg-transparent'}`} />
                   </button>
                 );
               })}

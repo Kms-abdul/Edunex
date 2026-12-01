@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, DoorOpen, FileText, MessageCircle, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Ban, DoorOpen, FileText, MessageCircle, MoreHorizontal, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
 import { ActionBar, Badge, Button, ErrorState, LoadingState, confirmDialog, notify } from '../ui';
 import {
   APPLICATION_STATUS_LABEL, HistoryItem, SLOT_LABEL, STATUS_LABEL, counsellingApi, dayName, errorText, followupApi, niceDate,
   rupees, statusTone, studentTypeLabel,
 } from './enquiryApi';
 import CallUpdateSheet from './CallUpdateSheet';
+import Sheet from '../cash/Sheet';
 import SendFormSheet from './SendFormSheet';
 import EditEnquirySheet from './EditEnquirySheet';
 import CancelEnquirySheet from './CancelEnquirySheet';
@@ -64,6 +65,7 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
   const [sendingForm, setSendingForm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
 
   const load = useCallback(() => {
@@ -106,6 +108,20 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
     try { notify.success((await counsellingApi.cameAgain(enquiryId)).message); load(); } catch (err) { notify.error(errorText(err)); }
   };
   const relationText = c?.relation ? c.relation[0] + c.relation.slice(1).toLowerCase() : null;
+  type Act = { key: string; label: string; icon: React.ReactNode; onClick: () => void; main?: boolean; variant?: 'secondary' | 'ghost' };
+  const actions: Act[] = [
+    ...(onPrint && !cancelled ? [{ key: 'print', label: 'Print paper', icon: <Printer className="w-4 h-4" />, onClick: onPrint }] : []),
+    ...(data.can_cancel ? [{ key: 'cancel', label: 'Cancel enquiry', icon: <Ban className="w-4 h-4" />, onClick: () => setCancelling(true), variant: 'ghost' as const }] : []),
+    ...(data.can_edit ? [{ key: 'edit', label: 'Edit', icon: <Pencil className="w-4 h-4" />, onClick: () => setEditing(true) }] : []),
+    ...(data.can_reopen ? [{ key: 'reopen', label: cancelled ? 'Restore' : 'Reopen', icon: <RotateCcw className="w-4 h-4" />, onClick: reopen }] : []),
+    ...(!cancelled && e.status !== 'ADMITTED' ? [{ key: 'form', label: 'Print application form', icon: <FileText className="w-4 h-4" />,
+      onClick: () => printEnquiryApplicationForm(enquiryId, branchId) }] : []),
+    ...(data.can_visit && !c?.open_visit ? [{ key: 'visit', label: 'Parent came again', icon: <DoorOpen className="w-4 h-4" />, onClick: cameAgain }] : []),
+    ...(canSendForm ? [{ key: 'send', label: 'Send admission form', icon: <MessageCircle className="w-4 h-4" />, onClick: () => setSendingForm(true), main: true }] : []),
+    ...(data.can_call ? [{ key: 'call', label: 'Update call', icon: <PencilLine className="w-4 h-4" />, onClick: () => setUpdating(true), main: true }] : []),
+  ];
+  // On phones one big button: the call update if there is one, else the online form, else the first action
+  const mainAction = actions.find(a => a.key === 'call') || actions.find(a => a.main) || actions[0];
 
   return (
     <div className="space-y-4">
@@ -180,21 +196,40 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
         </ol>
       </section>
 
-      <ActionBar>
-        {onBack && <Button variant="secondary" icon={<ArrowLeft className="w-4 h-4" />} onClick={onBack}>Back</Button>}
-        {onPrint && !cancelled && <Button variant="secondary" icon={<Printer className="w-4 h-4" />} onClick={onPrint}>Print paper</Button>}
-        {data.can_cancel && <Button variant="ghost" icon={<Ban className="w-4 h-4" />} onClick={() => setCancelling(true)}>Cancel enquiry</Button>}
-        {data.can_edit && <Button variant="secondary" icon={<Pencil className="w-4 h-4" />} onClick={() => setEditing(true)}>Edit</Button>}
-        {data.can_reopen && <Button variant="secondary" icon={<RotateCcw className="w-4 h-4" />} onClick={reopen}>{cancelled ? 'Restore' : 'Reopen'}</Button>}
-        {canSendForm && <Button icon={<MessageCircle className="w-4 h-4" />} onClick={() => setSendingForm(true)}>Send admission form</Button>}
-        {!cancelled && e.status !== 'ADMITTED' && (
-          <Button variant="secondary" icon={<FileText className="w-4 h-4" />} onClick={() => printEnquiryApplicationForm(enquiryId, branchId)}>
-            Print application form
-          </Button>
-        )}
-        {data.can_visit && !c?.open_visit && <Button variant="secondary" icon={<DoorOpen className="w-4 h-4" />} onClick={cameAgain}>Parent came again</Button>}
-        {data.can_call && <Button icon={<PencilLine className="w-4 h-4" />} onClick={() => setUpdating(true)}>Update call</Button>}
-      </ActionBar>
+      {/* Computers: every action in one row. Phones: the main action + "More" (a list with big buttons) */}
+      <div className="hidden sm:block">
+        <ActionBar>
+          {onBack && <Button variant="secondary" icon={<ArrowLeft className="w-4 h-4" />} onClick={onBack}>Back</Button>}
+          {actions.filter(a => !a.main).map(a => (
+            <Button key={a.key} variant={a.variant || 'secondary'} icon={a.icon} onClick={a.onClick}>{a.label}</Button>
+          ))}
+          {actions.filter(a => a.main).map(a => <Button key={a.key} icon={a.icon} onClick={a.onClick}>{a.label}</Button>)}
+        </ActionBar>
+      </div>
+      <div className="sm:hidden">
+        <ActionBar>
+          {onBack && <Button variant="secondary" icon={<ArrowLeft className="w-4 h-4" />} onClick={onBack} aria-label="Back" />}
+          {actions.length > 1 && (
+            <Button variant="secondary" icon={<MoreHorizontal className="w-4 h-4" />} onClick={() => setMoreOpen(true)}>More</Button>
+          )}
+          {mainAction && <Button className="flex-1" icon={mainAction.icon} onClick={mainAction.onClick}>{mainAction.label}</Button>}
+        </ActionBar>
+      </div>
+      {moreOpen && (
+        <Sheet title="Actions" subtitle={`${d.enquiry_no} · ${d.student_name}`} onClose={() => setMoreOpen(false)}>
+          <ul className="space-y-2">
+            {actions.map(a => (
+              <li key={a.key}>
+                <button type="button" onClick={() => { setMoreOpen(false); a.onClick(); }}
+                  className={`flex w-full min-h-[52px] items-center gap-3 rounded-lg border px-4 text-left text-[15px] font-medium
+                    ${a.key === 'cancel' ? 'border-red-200 text-red-700' : 'border-slate-200 text-slate-900'} active:bg-slate-50`}>
+                  {a.icon}{a.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
+      )}
 
       {updating && (
         <CallUpdateSheet call={e} today={today} reasons={reasons} callResults={callResults} onClose={() => setUpdating(false)}

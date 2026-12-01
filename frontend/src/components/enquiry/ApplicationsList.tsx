@@ -63,18 +63,18 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
           <p className="font-semibold text-slate-900">Filled paper form?</p>
           <p className="text-sm text-slate-600">Take a photo of the box-style form: the details are read for you to check.</p>
         </div>
-        <Button icon={<ScanLine className="w-4 h-4" />} onClick={() => setReadingForm(true)}>Read a filled form</Button>
+        <Button className="w-full sm:w-auto" icon={<ScanLine className="w-4 h-4" />} onClick={() => setReadingForm(true)}>Read a filled form</Button>
       </div>
       {readingForm && (
         <ReadFormSheet branchId={branchId} navigateTo={navigateTo} onClose={() => setReadingForm(false)}
           onSaved={() => { setFilter('SUBMITTED'); setReload(n => n + 1); }} />
       )}
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Show">
+      <div className="flex gap-2 overflow-x-auto -mx-4 px-4 pb-1 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible" role="tablist" aria-label="Show">
         {FILTERS.map(f => {
           const n = f.id ? data?.counts?.[f.id] : undefined;
           return (
             <button key={f.label} type="button" role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}
-              className={`min-h-[44px] rounded-full border px-4 text-sm font-medium
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-4 text-sm font-medium
                 ${filter === f.id ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
               {f.label}{n ? ` (${n})` : ''}
             </button>
@@ -98,7 +98,7 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
                     <p className="text-sm text-slate-600">{a.guardian_name} · {a.contact}</p>
                     {a.channel === 'PAPER' && <p className="mt-0.5 text-xs font-medium text-indigo-700">Paper form: type the details from the form</p>}
                   </div>
-                  <Badge tone={a.expired ? 'danger' : TONE[a.status]}>{a.expired ? 'Link expired' : APPLICATION_STATUS_LABEL[a.status]}</Badge>
+                  <Badge className="shrink-0 whitespace-nowrap" tone={a.expired ? 'danger' : TONE[a.status]}>{a.expired ? 'Link expired' : APPLICATION_STATUS_LABEL[a.status]}</Badge>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
                   {a.status === 'SENT' && (a.expired ? 'The parent did not fill it in time.' : `${a.opened_at ? 'Parent opened it' : 'Not opened yet'} · link till ${niceDate(a.expires_at)}`)}
