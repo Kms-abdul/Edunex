@@ -45,7 +45,15 @@ class AdmissionScheme(db.Model, AuditMixin):
     )
 
 
-ENQUIRY_STATUSES = ("NEW", "FOLLOW_UP", "JOINED", "CLOSED", "CANCELLED")
+# NEW        = taken, not counselled / called yet
+# FOLLOW_UP  = parent will think about it: calls continue
+# FORM_TAKEN = application form sold; parent fills it now or brings it back later
+# JOINED     = "Admission confirmed" on a phone call (older flow, kept)
+# ADMITTED   = the student is created in the ERP (the only real "joined")
+# CLOSED     = declined / wrong number;  CANCELLED = entered by mistake (kept, out of counts)
+ENQUIRY_STATUSES = ("NEW", "FOLLOW_UP", "FORM_TAKEN", "JOINED", "ADMITTED", "CLOSED", "CANCELLED")
+ENQUIRY_SOURCES = ("RECEPTION", "QR", "PHONE")
+RELATIONS = ("FATHER", "MOTHER", "GUARDIAN")
 
 
 class Enquiry(db.Model, AuditMixin):
@@ -86,6 +94,18 @@ class Enquiry(db.Model, AuditMixin):
     closed_at = db.Column(db.DateTime, nullable=True)
     converted_student_id = db.Column(db.Integer, db.ForeignKey("students.student_id", ondelete="SET NULL"), nullable=True)
 
+    # Counselling (new flow): who owns this parent (gets the credit), how the enquiry came in
+    counsellor_id = db.Column(db.Integer, db.ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    source = db.Column(db.Enum(*ENQUIRY_SOURCES, name="enquiry_source"), nullable=False,
+                       default="RECEPTION", server_default="RECEPTION")
+    relation = db.Column(db.Enum(*RELATIONS, name="enquiry_relation"), nullable=True)
+    # Optional / school-defined fields from the enquiry form: {"previous_school": "...", "custom_1": "..."}
+    extra = db.Column(db.JSON, nullable=True)
+    # Application form sold to the parent
+    form_no = db.Column(db.String(30), nullable=True)
+    form_taken_at = db.Column(db.DateTime, nullable=True)
+    form_expected_date = db.Column(db.Date, nullable=True)
+
     # Exactly what was printed (fee + schemes), so a reprint matches the parent's copy
     quote_snapshot = db.Column(db.JSON, nullable=True)
 
@@ -107,6 +127,7 @@ class Enquiry(db.Model, AuditMixin):
         db.Index("idx_enquiry_aadhaar_hash", "aadhaar_hash"),
         db.Index("idx_enquiry_branch_printed", "branch_id", "printed_at"),
         db.Index("idx_enquiry_branch_status_next", "branch_id", "status", "next_follow_up_date"),
+        db.Index("idx_enquiry_counsellor", "counsellor_id", "status"),
     )
 
 
@@ -215,6 +236,9 @@ class AdmissionApplication(db.Model, AuditMixin):
 
     status = db.Column(db.Enum("SENT", "SUBMITTED", "ADMITTED", "CANCELLED", name="admission_application_status"),
                        nullable=False, default="SENT", server_default="SENT")
+    # ONLINE = the parent filled it from the WhatsApp link; PAPER = the parent filled the printed form
+    channel = db.Column(db.Enum("ONLINE", "PAPER", name="admission_application_channel"), nullable=False,
+                        default="ONLINE", server_default="ONLINE")
     opened_at = db.Column(db.DateTime, nullable=True)
     submitted_at = db.Column(db.DateTime, nullable=True)
     # What the parent typed (only the allowed fields; the photo is a small resized JPEG)
@@ -232,3 +256,117 @@ class AdmissionApplication(db.Model, AuditMixin):
     __table_args__ = (
         db.Index("idx_application_branch_status", "branch_id", "status"),
     )
+
+
+
+# --------------------------------------------------------------------------- counselling (new flow)
+VISIT_PURPOSES = ("ENQUIRY", "SUBMIT_FORM", "REVISIT")
+VISIT_STATUSES = ("WAITING", "ASSIGNED", "IN_PROGRESS", "DONE", "LEFT")
+VISIT_OUTCOMES = ("FORM_TAKEN", "FORM_FILLED", "FORM_SUBMITTED", "FOLLOW_UP", "DECLINED")
+
+
+class EnquiryVisit(db.Model, AuditMixin):
+    """
+    One time a parent is at the school (first enquiry, bringing the form back, or coming again).
+    WAITING = no counsellor free yet, ASSIGNED = sent to a counsellor, IN_PROGRESS = talking,
+    DONE = counselling finished (with an outcome), LEFT = the parent went away without counselling.
+    """
+    __tablename__ = "enquiry_visits"
+    __audit_module__ = "ADMISSION"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    school_id = db.Column(db.Integer, db.ForeignKey("schools.id", ondelete="SET NULL"), nullable=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False)
+    enquiry_id = db.Column(db.Integer, db.ForeignKey("enquiries.id", ondelete="CASCADE"), nullable=False)
+    visit_no = db.Column(db.Integer, nullable=False, default=1)
+    purpose = db.Column(db.Enum(*VISIT_PURPOSES, name="enquiry_visit_purpose"), nullable=False, default="ENQUIRY")
+    source = db.Column(db.Enum(*ENQUIRY_SOURCES, name="enquiry_visit_source"), nullable=False, default="RECEPTION")
+    status = db.Column(db.Enum(*VISIT_STATUSES, name="enquiry_visit_status"), nullable=False, default="WAITING")
+    arrived_at = db.Column(db.DateTime, nullable=False)
+    counsellor_id = db.Column(db.Integer, db.ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    assigned_at = db.Column(db.DateTime, nullable=True)
+    started_at = db.Column(db.DateTime, nullable=True)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    outcome = db.Column(db.Enum(*VISIT_OUTCOMES, name="enquiry_visit_outcome"), nullable=True)
+    note = db.Column(db.String(500), nullable=True)
+    # The parent's phone keeps showing "meet Ms X at Desk 2": only the SHA-256 of this code is stored
+    public_key_hash = db.Column(db.String(64), nullable=True, unique=True)
+
+    enquiry = db.relationship("Enquiry", foreign_keys=[enquiry_id])
+    counsellor = db.relationship("User", foreign_keys=[counsellor_id])
+
+    __table_args__ = (
+        db.Index("idx_visit_branch_status", "branch_id", "status", "arrived_at"),
+        db.Index("idx_visit_counsellor_status", "counsellor_id", "status"),
+        db.Index("idx_visit_enquiry", "enquiry_id", "arrived_at"),
+    )
+
+
+class CounsellorStatus(db.Model, AuditMixin):
+    """A counsellor's state in one branch: AVAILABLE gets new parents, AWAY does not."""
+    __tablename__ = "counsellor_status"
+    __audit_module__ = "ADMISSION"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False)
+    state = db.Column(db.Enum("AVAILABLE", "AWAY", name="counsellor_state"), nullable=False, default="AWAY")
+    desk = db.Column(db.String(50), nullable=True)
+    state_changed_at = db.Column(db.DateTime, nullable=True)
+    last_assigned_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship("User", foreign_keys=[user_id])
+
+    __table_args__ = (db.UniqueConstraint("user_id", "branch_id", name="uq_counsellor_branch"),)
+
+
+class EnquiryFeeCollection(db.Model, AuditMixin):
+    """
+    Application-form fee. The counsellor collects it when the form is given (HELD = the money is
+    with the counsellor). When the student is created, a real Fees receipt is made (RECEIPTED).
+    RETURNED = given back to the parent.
+    """
+    __tablename__ = "enquiry_fee_collections"
+    __audit_module__ = "ADMISSION"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    school_id = db.Column(db.Integer, db.ForeignKey("schools.id", ondelete="SET NULL"), nullable=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False)
+    enquiry_id = db.Column(db.Integer, db.ForeignKey("enquiries.id", ondelete="CASCADE"), nullable=False, unique=True)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    payment_mode = db.Column(db.String(20), nullable=False, default="Cash")
+    transaction_ref = db.Column(db.String(100), nullable=True)
+    collected_by = db.Column(db.Integer, db.ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    collected_at = db.Column(db.DateTime, nullable=False)
+    status = db.Column(db.Enum("HELD", "RECEIPTED", "RETURNED", name="enquiry_fee_status"), nullable=False, default="HELD")
+    receipt_no = db.Column(db.String(50), nullable=True)
+    receipted_at = db.Column(db.DateTime, nullable=True)
+    receipted_by = db.Column(db.Integer, db.ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    student_id = db.Column(db.Integer, db.ForeignKey("students.student_id", ondelete="SET NULL"), nullable=True)
+    note = db.Column(db.String(200), nullable=True)
+
+    __table_args__ = (
+        db.CheckConstraint("amount >= 0", name="chk_enquiry_fee_positive"),
+        db.Index("idx_enquiry_fee_branch_status", "branch_id", "status", "collected_by"),
+    )
+
+
+class EnquirySettings(db.Model, AuditMixin):
+    """Each school's own enquiry set-up (fields on the enquiry form, application fee, alerts). One row per school."""
+    __tablename__ = "enquiry_settings"
+    __audit_module__ = "ADMISSION"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    school_id = db.Column(db.Integer, db.ForeignKey("schools.id", ondelete="CASCADE"), nullable=True, unique=True)
+    data = db.Column(db.JSON, nullable=False)
+
+
+class EnquiryBranchQR(db.Model, AuditMixin):
+    """The printed QR at a branch's reception. A new code makes old printed QRs stop working."""
+    __tablename__ = "enquiry_branch_qr"
+    __audit_module__ = "ADMISSION"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, unique=True)
+    token = db.Column(db.String(40), nullable=False, unique=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)

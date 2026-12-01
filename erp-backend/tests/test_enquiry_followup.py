@@ -165,7 +165,8 @@ def test_history_has_all_events(env):
     _call(env, eid, outcome="NO_ANSWER")
     h = env["c"].get(f"/api/enquiry/{eid}/followups", headers=env["h"]("su")).get_json()
     kinds = [x["kind"] for x in h["events"]]
-    assert kinds[:2] == ["created", "printed"] and h["events"][0]["by"] == "su"
+    # Reception enquiries are also sent to a counsellor (a "visit") right away
+    assert kinds[:3] == ["created", "visit", "printed"] and h["events"][0]["by"] == "su"
     assert h["details"]["student_name"] == "History Kid" and h["details"]["enquiry_no"].startswith("ENQ-")
     assert len(h["history"]) == 1 and h["application"] is None
     # Front-office users (enquiry permission, no calls permission) can see the history too

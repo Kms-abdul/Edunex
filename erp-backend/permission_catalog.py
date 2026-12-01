@@ -42,6 +42,7 @@ PERMISSION_CATALOG = [
     permission("Administration", "Enquiry", "Admission Schemes", "administration.enquiry.schemes", "Set up admission schemes (offers and discounts) shown on the enquiry slip"),
     permission("Administration", "Enquiry", "Follow-up Calls", "administration.enquiry.followup", "See the calls list and record follow-up calls to parents"),
     permission("Administration", "Enquiry", "Enquiry Dashboard", "administration.enquiry.dashboard", "See enquiry, call and admission numbers"),
+    permission("Administration", "Enquiry", "Counsellor", "administration.enquiry.counsel", "Get parents assigned for counselling, record the result and collect the application fee"),
     permission("Administration", "Student", "Student Administration", "administration.student.student-administration", "Access to Student Administration module"),
     permission("Administration", "Student", "Search Student", "administration.student.search-student"),
     permission("Administration", "Student", "Create Student", "administration.student.create-student"),

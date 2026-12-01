@@ -1,0 +1,297 @@
+"""
+Tests for the counselling flow (routes/enquiry_counselling_routes.py):
+QR enquiry -> auto-assigned counsellor -> result (form given / filled / submitted / follow-up / declined)
+-> application fee held by the counsellor -> real Fees receipt when the student is created.
+
+Run from erp-backend/:   python -m pytest tests/test_enquiry_counselling.py -q
+"""
+import datetime as dt
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from test_enquiry import env  # noqa: F401  (pytest fixture)
+
+TODAY = dt.date.today()
+
+
+@pytest.fixture(scope="module")
+def cenv(env):
+    """Two counsellors (c1, c2) in branch A, an 'Application Fee' fee type and enquiry settings."""
+    from extensions import db
+    from models import FeeType, Permission, Role, RolePermission, User
+    with env["app"].app_context():
+        role = Role(name="Counsellor", is_active=True)
+        db.session.add(role)
+        db.session.flush()
+        for code, w in (("administration.enquiry.counsel", True), ("administration.enquiry.enquiry", False)):
+            perm = Permission.query.filter_by(code=code).one()
+            db.session.add(RolePermission(role_id=role.id, permission_id=perm.id, can_read=True, can_write=w))
+        users = {}
+        for name in ("c1", "c2"):
+            u = User(username=name, password="x", role="Counsellor", role_id=role.id, school_id=1,
+                     branch_id=env["ids"]["A"], default_branch_id=env["ids"]["A"], is_active=True)
+            db.session.add(u)
+            users[name] = u
+        db.session.add(FeeType(feetype="Application Fee", branch="Alpha", branch_id=env["ids"]["A"],
+                               academic_year="2027-2028", school_id=1))
+        db.session.commit()
+        for name, u in users.items():
+            env["ids"][name] = u.user_id
+    c, h, A = env["c"], env["h"], env["ids"]["A"]
+    r = c.put("/api/enquiry/settings", headers=h("su"), json={"branch_id": A, "settings": {
+        "application_fee": 500, "application_fee_type": "Application Fee",
+        "custom_fields": [{"label": "Board wanted", "type": "select", "options": ["CBSE", "State"], "required": True}],
+    }})
+    assert r.status_code == 200, r.get_json()
+    env["board_key"] = r.get_json()["settings"]["custom_fields"][0]["key"]
+    env["qr"] = c.get("/api/enquiry/qr", query_string={"branch_id": A}, headers=h("su")).get_json()["token"]
+    return env
+
+
+def _qr(env, name="Anil Rao", mobile="9848011111", **kw):
+    body = {"student_name": name, "guardian_name": "Ramesh Rao", "class_name": "5", "contact": mobile,
+            "relation": "FATHER", "custom": {env["board_key"]: "CBSE"}}
+    body.update(kw)
+    return env["c"].post(f"/api/public/enquire/{env['qr']}", json=body)
+
+
+def _state(env, user, state, desk=None):
+    return env["c"].post("/api/enquiry/counsel/state", headers=env["h"](user),
+                         json={"branch_id": env["ids"]["A"], "state": state, "desk": desk})
+
+
+def _me(env, user):
+    return env["c"].get("/api/enquiry/counsel/me", query_string={"branch_id": env["ids"]["A"]},
+                        headers=env["h"](user)).get_json()
+
+
+def _finish(env, user, vid, **body):
+    return env["c"].post(f"/api/enquiry/visits/{vid}/finish", json=body, headers=env["h"](user))
+
+
+def _visit_code(env, code):
+    return env["c"].get(f"/api/public/enquire/visit/{code}").get_json()
+
+
+def test_settings_rules(cenv):
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    s = c.get("/api/enquiry/settings", query_string={"branch_id": A}, headers=h("su")).get_json()["settings"]
+    assert s["application_fee"] == 500 and s["custom_fields"][0]["label"] == "Board wanted"
+    bad = lambda **kw: c.put("/api/enquiry/settings", headers=h("su"), json={"branch_id": A, "settings": kw})
+    assert bad(application_fee=300, application_fee_type="").status_code == 400          # receipt needs a fee type
+    assert bad(custom_fields=[{"label": "Bus", "type": "select", "options": ["Yes"]}]).status_code == 400
+    assert bad(wait_alert_minutes=0).status_code == 400
+    # Only the admin (schemes write) can change settings
+    assert c.put("/api/enquiry/settings", headers=h("clerk"), json={"branch_id": A, "settings": {}}).status_code == 403
+
+
+def test_qr_form_and_waiting_until_a_counsellor_is_free(cenv):
+    c = cenv["c"]
+    form = c.get(f"/api/public/enquire/{cenv['qr']}").get_json()
+    assert "5" in form["classes"] and form["custom_fields"][0]["type"] == "select"
+    assert form["school_name"] == "Test School" and "contact" not in form
+    assert c.get("/api/public/enquire/not-a-real-code").status_code == 404
+    assert _qr(cenv, custom={}).status_code == 400                                      # required extra question
+    assert _qr(cenv, website="spam").status_code == 400                                 # robot field
+
+    r = _qr(cenv)
+    assert r.status_code == 201, r.get_json()
+    d = r.get_json()
+    assert not d["returning"] and d["visit"]["status"] == "WAITING" and d["visit"]["ahead"] == 0
+    cenv["p1_code"] = d["visit_code"]
+
+    # A counsellor becomes available: the waiting parent goes to them, and the parent's phone shows it
+    assert _state(cenv, "c1", "AVAILABLE", "Desk 1").status_code == 200
+    v = _visit_code(cenv, cenv["p1_code"])["visit"]
+    assert v["status"] == "ASSIGNED" and v["counsellor"] == "c1" and v["desk"] == "Desk 1"
+    me = _me(cenv, "c1")
+    assert len(me["queue"]) == 1 and me["queue"][0]["student_name"] == "Anil Rao"
+    assert me["queue"][0]["owner"] == "c1"
+    cenv["p1_visit"] = me["queue"][0]["id"]
+    cenv["p1_enquiry"] = me["queue"][0]["enquiry_id"]
+
+
+def test_one_parent_at_a_time_and_fair_turns(cenv):
+    r = _qr(cenv, name="Bina Das", mobile="9848022222")
+    assert r.get_json()["visit"]["status"] == "WAITING"                                  # c1 busy, c2 away
+    _state(cenv, "c2", "AVAILABLE", "Desk 2")
+    me2 = _me(cenv, "c2")
+    assert [q["student_name"] for q in me2["queue"]] == ["Bina Das"]
+    cenv["p2_visit"] = me2["queue"][0]["id"]
+    # Somebody else cannot finish c1's parent
+    assert _finish(cenv, "c2", cenv["p1_visit"], outcome="FOLLOW_UP").status_code == 403
+
+
+def test_form_given_needs_number_and_fee_then_fee_is_held(cenv):
+    vid = cenv["p1_visit"]
+    assert cenv["c"].post(f"/api/enquiry/visits/{vid}/start", headers=cenv["h"]("c1")).status_code == 200
+    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN").status_code == 400                       # form number
+    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN", form_no="F-101", fee_amount=0).status_code == 400
+    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN", form_no="F-101", fee_amount=500,
+                   payment_mode="UPI").status_code == 400                                          # UPI needs ref
+    r = _finish(cenv, "c1", vid, outcome="FORM_TAKEN", form_no="F-101", fee_amount=500, payment_mode="Cash",
+                expected_date=(TODAY + dt.timedelta(days=3)).isoformat())
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["enquiry_status"] == "FORM_TAKEN"
+    me = _me(cenv, "c1")
+    assert me["queue"] == [] and me["fees_held"] == {"count": 1, "amount": 500.0} and me["done_today"] == 1
+    e = cenv["c"].get(f"/api/enquiry/{cenv['p1_enquiry']}", headers=cenv["h"]("su")).get_json()["enquiry"]
+    assert e["form_no"] == "F-101" and e["source"] == "QR" and e["relation"] == "FATHER"
+    # Form not back yet -> it is still worked on in Calls (call the day after the expected date)
+    calls = cenv["c"].get("/api/enquiry/calls", query_string={"branch_id": cenv["ids"]["A"], "bucket": "upcoming"},
+                          headers=cenv["h"]("su")).get_json()
+    row = next(x for x in calls["calls"] if x["id"] == cenv["p1_enquiry"])
+    assert row["status"] == "FORM_TAKEN" and row["next_call_date"] == (TODAY + dt.timedelta(days=4)).isoformat()
+
+
+def test_declined_then_follow_up_choices(cenv):
+    r = _finish(cenv, "c2", cenv["p2_visit"], outcome="DECLINED")
+    assert r.status_code == 400                                                         # needs a reason
+    r = _finish(cenv, "c2", cenv["p2_visit"], outcome="DECLINED", reason="Fee too high")
+    assert r.status_code == 200 and r.get_json()["enquiry_status"] == "CLOSED"
+    # Follow-up: default call is tomorrow
+    _qr(cenv, name="Chitra Nair", mobile="9848033333")
+    vid = _me(cenv, "c1")["queue"][0]["id"]
+    r = _finish(cenv, "c1", vid, outcome="FOLLOW_UP", reason="Will discuss with family")
+    assert r.status_code == 200 and r.get_json()["enquiry_status"] == "FOLLOW_UP"
+    assert str(TODAY + dt.timedelta(days=1))[-2:].lstrip("0") in r.get_json()["message"]
+
+
+def test_returning_parent_goes_to_any_counsellor_and_first_keeps_credit(cenv):
+    _state(cenv, "c1", "AWAY")
+    r = _qr(cenv, name="anil  rao", mobile="9848011111")                                # same child, typed differently
+    d = r.get_json()
+    assert r.status_code == 201 and d["returning"] and d["visit"]["purpose"] == "SUBMIT_FORM"
+    assert d["visit"]["counsellor"] == "c2"
+    me2 = _me(cenv, "c2")
+    q = me2["queue"][0]
+    assert q["enquiry_id"] == cenv["p1_enquiry"] and q["owner"] == "c1" and q["form_no"] == "F-101"
+    assert q["fee"]["status"] == "HELD"
+    # Brought the filled form: no second fee needed; a paper form waits in Admission forms
+    r = _finish(cenv, "c2", q["id"], outcome="FORM_SUBMITTED")
+    assert r.status_code == 200, r.get_json()
+    apps = cenv["c"].get("/api/enquiry/applications", query_string={"branch_id": cenv["ids"]["A"], "status": "SUBMITTED"},
+                         headers=cenv["h"]("su")).get_json()["applications"]
+    paper = next(a for a in apps if a["enquiry_id"] == cenv["p1_enquiry"])
+    assert paper["channel"] == "PAPER"
+    cenv["p1_app"] = paper["id"]
+
+
+def test_sibling_with_same_mobile_is_a_new_enquiry(cenv):
+    d = _qr(cenv, name="Arjun Rao", mobile="9848011111").get_json()
+    assert not d["returning"] and d["visit"]["counsellor"] == "c2"
+    vid = _me(cenv, "c2")["queue"][0]["id"]
+    assert _finish(cenv, "c2", vid, outcome="FOLLOW_UP").status_code == 200
+
+
+def test_admission_makes_the_application_fee_receipt(cenv):
+    from extensions import db
+    from models import FeePayment, Student
+    with cenv["app"].app_context():
+        st = Student(first_name="Anil", last_name="Rao", admission_no="ADM900", clazz="5", branch="Alpha",
+                     location="Hyderabad", academic_year="2027-2028", status="Active", phone="9848011111",
+                     school_id=1, branch_id=cenv["ids"]["A"])
+        for col in Student.__table__.columns:
+            attr = [k for k, v in Student.__mapper__.columns.items() if v is col][0]
+            if not (col.primary_key or col.nullable or col.default is not None or col.server_default is not None) \
+                    and getattr(st, attr) is None:
+                setattr(st, attr, "x")
+        db.session.add(st)
+        db.session.commit()
+        sid = st.student_id
+    r = cenv["c"].post(f"/api/enquiry/applications/{cenv['p1_app']}/admit", json={"student_id": sid},
+                       headers=cenv["h"]("su"))
+    assert r.status_code == 200, r.get_json()
+    assert "receipt" in r.get_json()["fee_note"]
+    with cenv["app"].app_context():
+        pay = FeePayment.query.filter_by(student_id=sid).one()
+        assert float(pay.amount_paid) == 500 and pay.fee_type == "Application Fee"
+        assert pay.collected_by == cenv["ids"]["c1"] and pay.collected_by_name == "c1"
+    e = cenv["c"].get(f"/api/enquiry/{cenv['p1_enquiry']}", headers=cenv["h"]("su")).get_json()["enquiry"]
+    assert e["status"] == "ADMITTED"
+    fees = cenv["c"].get("/api/enquiry/fee-collections", query_string={"branch_id": cenv["ids"]["A"], "status": "RECEIPTED"},
+                         headers=cenv["h"]("su")).get_json()
+    assert fees["collections"][0]["receipt_no"] and fees["by_counsellor"][0]["name"] == "c1"
+    h = cenv["c"].get(f"/api/enquiry/{cenv['p1_enquiry']}/followups", headers=cenv["h"]("su")).get_json()
+    assert h["counselling"]["counsellor"] == "c1" and h["counselling"]["fee"]["status"] == "RECEIPTED"
+    assert {"visit", "fee", "admitted"} <= {ev["kind"] for ev in h["events"]}
+    d = cenv["c"].get("/api/enquiry/dashboard", query_string={"branch_id": cenv["ids"]["A"]},
+                      headers=cenv["h"]("su")).get_json()["tiles"]
+    assert d["admitted"] >= 1 and d["forms_taken"] >= 1
+
+
+def test_declined_parent_comes_back_for_a_form(cenv):
+    """2b -> 1b: reception adds a visit to the old enquiry; the counsellor gives the form."""
+    calls = cenv["c"].get("/api/enquiry", query_string={"branch_id": cenv["ids"]["A"], "q": "Bina"},
+                          headers=cenv["h"]("su")).get_json()
+    eid = calls["enquiries"][0]["id"]
+    r = cenv["c"].post(f"/api/enquiry/{eid}/visit", headers=cenv["h"]("clerk"))
+    assert r.status_code == 201 and r.get_json()["visit"]["purpose"] == "REVISIT"
+    vid = r.get_json()["visit"]["id"]
+    r = _finish(cenv, "c2", vid, outcome="FORM_FILLED", form_no="F-102", fee_amount=500, payment_mode="Cash")
+    assert r.status_code == 200 and r.get_json()["enquiry_status"] == "FORM_TAKEN"
+    assert _finish(cenv, "c2", vid, outcome="FOLLOW_UP").status_code == 409                  # already finished
+    # The same form number cannot be given twice
+    _state(cenv, "c1", "AVAILABLE")
+    _qr(cenv, name="Deepa Iyer", mobile="9848044444")
+    v = _me(cenv, "c1")["queue"][0]["id"]
+    assert _finish(cenv, "c1", v, outcome="FORM_FILLED", form_no="F-102", fee_amount=500).status_code == 400
+
+
+def test_reception_enquiry_goes_to_counsellor_and_long_wait_alert(cenv):
+    from extensions import db
+    from enquiry_models import EnquiryVisit
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    _state(cenv, "c1", "AWAY")
+    _state(cenv, "c2", "AWAY")
+    r = c.post("/api/enquiry", headers=h("clerk"), json={"branch_id": A, "academic_year": "2027-2028",
+                                                         "student_name": "Esha Shah", "guardian_name": "Mehul Shah",
+                                                         "class_name": "5", "contact": "9848055555"})
+    assert r.status_code == 400 and r.get_json()["field"] == cenv["board_key"]           # school's own question
+    r = c.post("/api/enquiry", headers=h("clerk"), json={"branch_id": A, "academic_year": "2027-2028",
+                                                         "student_name": "Esha Shah", "guardian_name": "Mehul Shah",
+                                                         "class_name": "5", "contact": "9848055555",
+                                                         "custom": {cenv["board_key"]: "State"}})
+    assert r.status_code == 201 and r.get_json()["visit"]["status"] == "WAITING"
+    vid = r.get_json()["visit"]["id"]
+    with cenv["app"].app_context():
+        v = db.session.get(EnquiryVisit, vid)
+        v.arrived_at = v.arrived_at - dt.timedelta(minutes=40)
+        db.session.commit()
+    board = c.get("/api/enquiry/visits/board", query_string={"branch_id": A}, headers=h("su")).get_json()
+    row = next(x for x in board["visits"] if x["id"] == vid)
+    assert row["too_long"] and row["waiting_minutes"] >= 40
+    assert board["counts"]["WAITING"] >= 1 and {p["name"] for p in board["counsellors"]} >= {"c1", "c2"}
+    # Reception gives the parent to c1 by hand; the parent leaves
+    r = c.post(f"/api/enquiry/visits/{vid}/assign", json={"counsellor_id": cenv["ids"]["c1"]}, headers=h("clerk"))
+    assert r.status_code == 200 and r.get_json()["visit"]["counsellor"] == "c1"
+    assert c.post(f"/api/enquiry/visits/{vid}/left", headers=h("clerk")).status_code == 200
+
+
+def test_permissions(cenv):
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    assert _state(cenv, "clerk", "AVAILABLE").status_code == 403                          # not a counsellor
+    assert c.get("/api/enquiry/counsel/me", query_string={"branch_id": A}, headers=h("clerk")).status_code == 403
+    assert c.get("/api/enquiry/visits/board", query_string={"branch_id": A}, headers=h("nobody")).status_code == 403
+    assert c.get("/api/enquiry/fee-collections", query_string={"branch_id": A}, headers=h("nobody")).status_code == 403
+    # A counsellor only sees the fees they hold
+    mine = c.get("/api/enquiry/fee-collections", query_string={"branch_id": A}, headers=h("c2")).get_json()
+    assert {x["collected_by"] for x in mine["collections"]} <= {"c2"}
+    assert c.post("/api/enquiry/qr/new", json={"branch_id": A}, headers=h("clerk")).status_code == 403
+
+
+def test_fee_returned_and_new_qr(cenv):
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    held = c.get("/api/enquiry/fee-collections", query_string={"branch_id": A}, headers=h("su")).get_json()
+    fid = held["collections"][0]["id"]
+    assert c.post(f"/api/enquiry/fee-collections/{fid}/return", json={}, headers=h("su")).status_code == 400
+    assert c.post(f"/api/enquiry/fee-collections/{fid}/return", json={"note": "Parent changed mind"},
+                  headers=h("su")).status_code == 200
+    old = cenv["qr"]
+    r = c.post("/api/enquiry/qr/new", json={"branch_id": A}, headers=h("su"))
+    assert r.status_code == 200 and r.get_json()["token"] != old
+    assert c.get(f"/api/public/enquire/{old}").status_code == 404

@@ -25,7 +25,8 @@ from routes.enquiry_routes import (PERM_DASHBOARD, PERM_ENQUIRY, PERM_FOLLOWUP, 
 
 bp = Blueprint("enquiry_followup_routes", __name__)
 
-OPEN_STATUSES = ("NEW", "FOLLOW_UP")
+# Still being worked on: they appear in the Calls list (FORM_TAKEN = form not brought back yet)
+OPEN_STATUSES = ("NEW", "FOLLOW_UP", "FORM_TAKEN")
 CLOSING_OUTCOMES = ("NOT_INTERESTED", "WRONG_NUMBER")
 OUTCOME_LABELS = {
     "CALL_LATER": "Call me later", "NO_ANSWER": "Not answered", "WILL_VISIT": "Will visit school",
@@ -316,7 +317,9 @@ def record_call(current_user, enquiry_id):
         e.closed_at = now
         e.close_reason = note if reason == OTHER_REASON else reason
     else:
-        e.status, e.next_follow_up_date, e.next_call_slot = "FOLLOW_UP", next_date, slot
+        # A parent who already took the form stays "form taken" (only the next call date moves)
+        e.status = "FORM_TAKEN" if e.status == "FORM_TAKEN" else "FOLLOW_UP"
+        e.next_follow_up_date, e.next_call_slot = next_date, slot
     db.session.commit()
 
     messages = {
@@ -363,6 +366,31 @@ def call_history(current_user, enquiry_id):
         else:
             text = "Enquiry restored"
         events.append({"kind": c.kind.lower(), "at": _iso_local(c.changed_at), "by": names.get(c.changed_by), "text": text})
+    from enquiry_models import EnquiryFeeCollection, EnquiryVisit
+    visits = EnquiryVisit.query.filter_by(enquiry_id=e.id).order_by(EnquiryVisit.arrived_at, EnquiryVisit.id).all()
+    fee = EnquiryFeeCollection.query.filter_by(enquiry_id=e.id).first()
+    vnames = _user_names([v.counsellor_id for v in visits] + [e.counsellor_id] + ([fee.collected_by] if fee else []))
+    purpose_text = {"ENQUIRY": "Visited for enquiry", "SUBMIT_FORM": "Came to submit the form", "REVISIT": "Came again"}
+    result_text = {"FORM_TAKEN": "form given, will bring it back", "FORM_FILLED": "form given and filled",
+                   "FORM_SUBMITTED": "filled form received", "FOLLOW_UP": "will think, follow up",
+                   "DECLINED": "not joining"}
+    for v in visits:
+        txt = purpose_text.get(v.purpose, "Visit") + (" (QR)" if v.source == "QR" else "")
+        if v.status == "DONE":
+            txt += f": {result_text.get(v.outcome, v.outcome)}"
+        elif v.status == "LEFT":
+            txt += ": left without counselling"
+        elif v.status in ("WAITING", "ASSIGNED", "IN_PROGRESS"):
+            txt += ": " + {"WAITING": "waiting for a counsellor", "ASSIGNED": "sent to the counsellor",
+                           "IN_PROGRESS": "with the counsellor now"}[v.status]
+        if v.note:
+            txt += f" ({v.note})"
+        events.append({"kind": "visit", "at": _iso_local(v.arrived_at), "by": vnames.get(v.counsellor_id), "text": txt})
+    if fee:
+        events.append({"kind": "fee", "at": _iso_local(fee.collected_at), "by": vnames.get(fee.collected_by),
+                       "text": f"Application fee Rs {float(fee.amount):,.0f} collected ({fee.payment_mode})"
+                               + (f", receipt {fee.receipt_no}" if fee.receipt_no else
+                                  ", returned to the parent" if fee.status == "RETURNED" else ", receipt pending")})
     if app_row:
         events.append({"kind": "form_sent", "at": _iso_local(app_row.created_at), "by": names.get(app_row.created_by),
                        "text": "Admission form sent to the parent"
@@ -377,6 +405,7 @@ def call_history(current_user, enquiry_id):
             st = db.session.get(Student, app_row.student_id) if app_row.student_id else None
             events.append({"kind": "admitted", "at": _iso_local(app_row.admitted_at), "by": names.get(app_row.admitted_by),
                            "text": "Student added" + (f" (admission no. {st.admission_no})" if st and st.admission_no else "")})
+    events.sort(key=lambda ev: ev["at"] or "")
     return jsonify({
         "enquiry": call_row(e, _user_names([e.last_called_by])),
         "details": {
@@ -386,11 +415,23 @@ def call_history(current_user, enquiry_id):
             "student_type": e.student_type or "NEW", "printed_at": _iso_local(e.printed_at),
             "taken_by": names.get(e.created_by), "needs_reprint": bool(e.needs_reprint),
         },
-        "application": {"status": app_row.status, "expires_at": app_row.expires_at.isoformat()} if app_row else None,
+        "application": {"status": app_row.status, "expires_at": app_row.expires_at.isoformat(),
+                        "channel": app_row.channel or "ONLINE"} if app_row else None,
+        "counselling": {
+            "counsellor": vnames.get(e.counsellor_id), "source": e.source or "RECEPTION", "relation": e.relation,
+            "extra": e.extra or {}, "form_no": e.form_no,
+            "form_expected_date": e.form_expected_date.isoformat() if e.form_expected_date else None,
+            "fee": {"amount": float(fee.amount), "status": fee.status, "receipt_no": fee.receipt_no,
+                    "collected_by": vnames.get(fee.collected_by)} if fee else None,
+            "open_visit": next(({"id": v.id, "status": v.status, "counsellor": vnames.get(v.counsellor_id)}
+                                for v in reversed(visits) if v.status in ("WAITING", "ASSIGNED", "IN_PROGRESS")), None),
+        },
+        "can_visit": (has_permission(current_user, PERM_ENQUIRY, "write") and e.status not in ("CANCELLED", "ADMITTED")),
         "events": events,
         "close_reason": e.close_reason,
         "can_call": has_permission(current_user, PERM_FOLLOWUP, "write") and e.status in OPEN_STATUSES,
-        "can_reopen": has_permission(current_user, PERM_SCHEMES, "write") and e.status not in OPEN_STATUSES,
+        "can_reopen": (has_permission(current_user, PERM_SCHEMES, "write") and e.status not in OPEN_STATUSES
+                       and not _admitted(e)),
         # Correct mistakes / cancel a wrong entry: front office, until the student is admitted
         "can_edit": (has_permission(current_user, PERM_ENQUIRY, "write") and e.status != "CANCELLED"
                      and not _admitted(e)),
@@ -417,6 +458,9 @@ def reopen_enquiry(current_user, enquiry_id):
     resolve_branch(current_user, e.branch_id)
     if e.status in OPEN_STATUSES:
         raise UserError("This enquiry is already open.", status=409)
+    from routes.enquiry_routes import _admitted
+    if _admitted(e):
+        raise UserError("The student is already admitted.", status=409)
     was_cancelled = e.status == "CANCELLED"
     if was_cancelled and e.aadhaar_encrypted:
         # The Aadhaar stopped blocking other enquiries while cancelled: put it back if still free
@@ -471,7 +515,10 @@ def enquiry_dashboard(current_user):
     received = Enquiry.query.filter(Enquiry.branch_id == branch.id, Enquiry.status != "CANCELLED",
                                     Enquiry.enquiry_date >= start, Enquiry.enquiry_date <= end)
     total = received.count()
-    joined = received.filter(Enquiry.status == "JOINED").count()
+    # "Joined" = admission confirmed on a call or student already created; "admitted" = student created only
+    joined = received.filter(Enquiry.status.in_(("JOINED", "ADMITTED"))).count()
+    admitted = received.filter(Enquiry.status == "ADMITTED").count()
+    forms_taken = received.filter(Enquiry.form_taken_at.isnot(None)).count()
     by_status = dict(db.session.query(Enquiry.status, func.count(Enquiry.id))
                      .filter(Enquiry.branch_id == branch.id, Enquiry.enquiry_date >= start, Enquiry.enquiry_date <= end)
                      .group_by(Enquiry.status).all())
@@ -504,6 +551,10 @@ def enquiry_dashboard(current_user):
             "joined": joined,
             "not_interested": by_status.get("CLOSED", 0),
             "joined_percent": round(joined * 100 / total) if total else 0,
+            "forms_taken": forms_taken,
+            "form_pending": by_status.get("FORM_TAKEN", 0),
+            "admitted": admitted,
+            "admitted_percent": round(admitted * 100 / total) if total else 0,
             "calls_made": calls_made,
             # Work waiting right now, whatever the period
             "to_call_today": open_q.filter(Enquiry.next_follow_up_date == today).count(),

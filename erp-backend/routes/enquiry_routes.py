@@ -23,7 +23,8 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
 from crypto_utils import encrypt_secret
-from enquiry_models import AdmissionApplication, AdmissionScheme, Enquiry, EnquiryChange, EnquirySequence
+from enquiry_models import (ENQUIRY_STATUSES, AdmissionApplication, AdmissionScheme, Enquiry, EnquiryChange,
+                            EnquirySequence)
 from extensions import db, get_now, get_today, limiter
 from helpers import generate_installments, get_user_allowed_branches, has_permission, token_required
 from models import (Branch, ClassDisplayOrder, ClassFeeStructure, ClassMaster, ClassSection,
@@ -357,6 +358,8 @@ def enquiry_dict(e, full=False):
         "next_call_slot": e.next_call_slot, "last_outcome": e.last_outcome, "call_count": e.call_count or 0,
         "close_reason": e.close_reason,
         "print_count": e.print_count or 0, "needs_reprint": bool(e.needs_reprint),
+        "source": e.source or "RECEPTION", "relation": e.relation, "counsellor_id": e.counsellor_id,
+        "form_no": e.form_no, "form_expected_date": e.form_expected_date.isoformat() if e.form_expected_date else None,
     }
     if full:
         d["print"] = e.quote_snapshot
@@ -628,24 +631,10 @@ def next_enquiry_no(branch, year):
     return f"ENQ-{prefix}-{seq.last_no:04d}"
 
 
-@bp.route("/api/enquiry", methods=["POST"])
-@token_required
-def create_enquiry(current_user):
-    if not has_permission(current_user, PERM_ENQUIRY, "write"):
-        return _forbidden()
-    data = request.get_json(silent=True) or {}
-    branch = resolve_branch(current_user, data.get("branch_id"))
-    year = resolve_year(data.get("academic_year"))
-    student_name = clean_name(data.get("student_name"), "student name")
-    guardian_name = clean_name(data.get("guardian_name"), "guardian name")
-    class_name = str(data.get("class_name") or "").strip()
-    if class_name not in branch_classes(branch):
-        raise UserError("Please choose the class.", field="class_name")
-    contact = clean_phone(data.get("contact"))
-    aadhaar = clean_aadhaar(data.get("aadhaar"))
-    student_type = clean_student_type(data.get("student_type"))
+def make_enquiry(branch, year, *, student_name, guardian_name, class_name, contact, aadhaar, student_type,
+                 user_id, source="RECEPTION", relation=None, extra=None):
+    """Save a new enquiry (already-checked values). Used by the reception screen and the QR page."""
     fp = aadhaar_fingerprint(aadhaar) if aadhaar else None
-
     if fp:
         dup = Enquiry.query.filter_by(branch_id=branch.id, academic_year=year, aadhaar_hash=fp).first()
         if dup:
@@ -660,8 +649,8 @@ def create_enquiry(current_user):
         student_name=student_name, guardian_name=guardian_name, class_name=class_name, contact=contact,
         aadhaar_encrypted=encrypt_secret(aadhaar) if aadhaar else None,
         aadhaar_hash=fp, aadhaar_last4=aadhaar[-4:] if aadhaar else None, student_type=student_type,
-        status="NEW", created_by=current_user.user_id,
-        # First follow-up call the next day (it shows in Calls › Due from then)
+        status="NEW", created_by=user_id, source=source, relation=relation, extra=extra or None,
+        # First follow-up call the next day (it shows in Calls › Due from then), unless counselling decides
         next_follow_up_date=today + timedelta(days=1),
     )
     enquiry.quote_snapshot = {
@@ -678,7 +667,41 @@ def create_enquiry(current_user):
         db.session.rollback()
         current_app.logger.warning("Enquiry save conflict for branch %s year %s", branch.id, year)
         raise UserError("This child was just saved by someone else. Search the list before adding again.", status=409)
-    return jsonify({"message": f"Enquiry {enquiry.enquiry_no} saved.", "enquiry": enquiry_dict(enquiry, full=True)}), 201
+    return enquiry
+
+
+@bp.route("/api/enquiry", methods=["POST"])
+@token_required
+def create_enquiry(current_user):
+    if not has_permission(current_user, PERM_ENQUIRY, "write"):
+        return _forbidden()
+    from routes.enquiry_counselling_routes import clean_form_extras, get_settings, start_visit, visit_dict
+    data = request.get_json(silent=True) or {}
+    branch = resolve_branch(current_user, data.get("branch_id"))
+    year = resolve_year(data.get("academic_year"))
+    student_name = clean_name(data.get("student_name"), "student name")
+    guardian_name = clean_name(data.get("guardian_name"), "guardian name")
+    class_name = str(data.get("class_name") or "").strip()
+    if class_name not in branch_classes(branch):
+        raise UserError("Please choose the class.", field="class_name")
+    contact = clean_phone(data.get("contact"))
+    student_type = clean_student_type(data.get("student_type"))
+    settings = get_settings(branch.school_id)
+    relation, aadhaar, extra = clean_form_extras(settings, data)
+    source = data.get("source") if data.get("source") in ("RECEPTION", "PHONE") else "RECEPTION"
+    enquiry = make_enquiry(branch, year, student_name=student_name, guardian_name=guardian_name,
+                           class_name=class_name, contact=contact, aadhaar=aadhaar, student_type=student_type,
+                           user_id=current_user.user_id, source=source, relation=relation, extra=extra)
+    out = {"message": f"Enquiry {enquiry.enquiry_no} saved.", "enquiry": enquiry_dict(enquiry, full=True)}
+    # The parent is here: give them to a counsellor (a phone enquiry is not at the school)
+    if settings["counselling_on"] and source == "RECEPTION" and data.get("send_to_counsellor", True):
+        v, _ = start_visit(enquiry, branch, "RECEPTION", current_user.user_id)
+        from routes.enquiry_followup_routes import _user_names
+        who = _user_names([v.counsellor_id]).get(v.counsellor_id)
+        out["visit"] = visit_dict(v)
+        out["message"] += f" Please send the parent to {who}." if who else " The parent will be called by the next free counsellor."
+    out["print_slip"] = bool(settings["print_slip_at_enquiry"])
+    return jsonify(out), 201
 
 
 @bp.route("/api/enquiry", methods=["GET"])
@@ -693,7 +716,7 @@ def list_enquiries(current_user):
     if year:
         q = q.filter(Enquiry.academic_year == year)
     status = request.args.get("status")
-    if status in ("NEW", "FOLLOW_UP", "JOINED", "CLOSED", "CANCELLED"):
+    if status in ENQUIRY_STATUSES:
         q = q.filter(Enquiry.status == status)
     printed = request.args.get("printed")
     if printed == "no":

@@ -94,8 +94,8 @@ def send_application(current_user, enquiry_id):
     if not e:
         raise UserError("This enquiry was not found.", status=404)
     branch = resolve_branch(current_user, e.branch_id)
-    if e.status != "JOINED":
-        raise UserError("Mark the call as 'Admission confirmed' first.", status=409)
+    if e.status not in ("JOINED", "FORM_TAKEN"):
+        raise UserError("Mark the call as 'Admission confirmed' (or 'Form taken') first.", status=409)
     app_row = AdmissionApplication.query.filter_by(enquiry_id=e.id).first()
     if app_row and app_row.status == "ADMITTED":
         raise UserError("This student is already admitted.", status=409)
@@ -151,6 +151,7 @@ def _app_dict(a, full=False):
         "submitted_at": a.submitted_at.isoformat() if a.submitted_at else None,
         "opened_at": a.opened_at.isoformat() if a.opened_at else None,
         "student_id": a.student_id, "has_aadhaar_doc": bool(a.aadhaar_doc_key), "send_count": a.send_count,
+        "channel": a.channel or "ONLINE",
     }
     if full:
         d["data"] = a.data or {}
@@ -235,7 +236,12 @@ def admit_application(current_user, app_id):
     a.admitted_at, a.admitted_by = _now(), current_user.user_id
     if a.enquiry:
         a.enquiry.converted_student_id = student.student_id
-        a.enquiry.status = "JOINED"
+        a.enquiry.status = "ADMITTED"
+        a.enquiry.next_follow_up_date = a.enquiry.next_call_slot = None
+    fee_note = None
+    if a.enquiry:
+        from routes.enquiry_counselling_routes import issue_application_fee_receipt
+        fee_note = issue_application_fee_receipt(a.enquiry, student, current_user)
     doc_note = None
     if a.aadhaar_doc_key and not StudentDocument.query.filter_by(student_id=student.student_id).join(DocumentType) \
             .filter(db.or_(DocumentType.code.ilike("%aadha%"), DocumentType.name.ilike("%aadha%"))).first():
@@ -256,7 +262,9 @@ def admit_application(current_user, app_id):
             current_app.logger.warning("Could not copy Aadhaar document for application %s: %s", a.id, ex)
             doc_note = "The Aadhaar copy could not be copied; add it from the student's documents."
     db.session.commit()
-    return jsonify({"message": "Admission completed." + (f" {doc_note}" if doc_note else ""), "doc_note": doc_note})
+    notes = " ".join(n for n in (fee_note, doc_note) if n)
+    return jsonify({"message": "Admission completed." + (f" {notes}" if notes else ""), "doc_note": doc_note,
+                    "fee_note": fee_note})
 
 
 # --------------------------------------------------------------------------- parent side (public)
