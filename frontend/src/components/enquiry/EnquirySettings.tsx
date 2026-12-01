@@ -62,8 +62,18 @@ const ReceptionQr: React.FC<{ branchId: number; canEdit: boolean }> = ({ branchI
   );
 };
 
-/** Each school's own enquiry set-up. */
-const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number }> = ({ options, branchId }) => {
+// Defined outside the settings screen so inputs keep focus while typing
+const Group: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <div className="space-y-3">
+    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
+    {children}
+  </div>
+);
+
+/** Each school's own enquiry set-up (one part at a time: QR, fees & counselling, form questions). */
+export type SettingsPart = 'qr' | 'fees' | 'questions';
+
+const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number; part: SettingsPart }> = ({ options, branchId, part }) => {
   const [s, setS] = useState<EnquirySettingsData | null>(null);
   const [labels, setLabels] = useState<Record<OptionalField, string> | null>(null);
   const [canEdit, setCanEdit] = useState(false);
@@ -96,112 +106,133 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number }> =
   };
   const ro = !canEdit;
 
+  const saveBar = canEdit && (
+    // Phones: a full-width bar above the bottom menu (does not cover the fields); computers: right-aligned
+    <div className="sticky bottom-16 md:bottom-4 z-10 -mx-4 border-t border-slate-200 bg-white/95 px-4 py-2 backdrop-blur
+                    sm:mx-0 sm:flex sm:justify-end sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+      <Button size="lg" className="w-full sm:w-auto" icon={<Save className="w-5 h-5" />} loading={saving} onClick={save}>Save</Button>
+    </div>
+  );
+
+  if (part === 'qr') return <ReceptionQr branchId={branchId} canEdit={canEdit} />;
+
+  if (part === 'fees') return (
+    <div className="space-y-4">
+      <section className="card divide-y divide-slate-100" aria-label="Fees and counselling">
+        <div className="p-4 sm:p-5">
+          <Group title="Application fee">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Fee for the application form (₹)" htmlFor="set-fee" hint="0 = no fee">
+                <input id="set-fee" className="input" inputMode="decimal" disabled={ro} value={String(s.application_fee)}
+                  onChange={e => set('application_fee', Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} />
+              </Field>
+              <Field label="Receipt under fee type" htmlFor="set-feetype" hint="From Finance › Fee Masters">
+                <select id="set-feetype" className="input" disabled={ro} value={s.application_fee_type} onChange={e => set('application_fee_type', e.target.value)}>
+                  <option value="">Choose fee type</option>
+                  {[...new Set([s.application_fee_type, ...feeTypes].filter(Boolean))].map(f => <option key={f} value={f}>{f}</option>)}
+                </select>
+              </Field>
+            </div>
+            <p className="text-sm text-slate-500">The counsellor collects it; the receipt is made when the student is admitted.</p>
+          </Group>
+        </div>
+        <div className="p-4 sm:p-5">
+          <Group title="Counsellors">
+            <label className="flex items-center gap-3">
+              <input type="checkbox" className="h-5 w-5" disabled={ro} checked={s.counselling_on} onChange={e => set('counselling_on', e.target.checked)} />
+              <span className="text-sm text-slate-800">Send reception enquiries to a free counsellor <span className="text-slate-500">(QR enquiries always go)</span></span>
+            </label>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Parents per counsellor at a time" htmlFor="set-max">
+                <select id="set-max" className="input" disabled={ro} value={s.max_parents_per_counsellor}
+                  onChange={e => set('max_parents_per_counsellor', Number(e.target.value))}>
+                  {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </Field>
+              <Field label="Alert if a parent waits more than" htmlFor="set-wait" hint="minutes · shown on the dashboard">
+                <input id="set-wait" className="input" inputMode="numeric" disabled={ro} value={String(s.wait_alert_minutes)}
+                  onChange={e => set('wait_alert_minutes', Number(e.target.value.replace(/\D/g, '')) || 0)} />
+              </Field>
+            </div>
+          </Group>
+        </div>
+        <div className="p-4 sm:p-5">
+          <Group title="Application form">
+            <Field label="Days to bring the form back" htmlFor="set-days" hint="A reminder call comes after this" className="sm:w-1/2">
+              <input id="set-days" className="input" inputMode="numeric" disabled={ro} value={String(s.form_return_days)}
+                onChange={e => set('form_return_days', Number(e.target.value.replace(/\D/g, '')) || 0)} />
+            </Field>
+            <label className="flex items-center gap-3">
+              <input type="checkbox" className="h-5 w-5" disabled={ro} checked={s.print_slip_at_enquiry} onChange={e => set('print_slip_at_enquiry', e.target.checked)} />
+              <span className="text-sm text-slate-800">Print the fee slip when the enquiry is saved <span className="text-slate-500">(off = after joining)</span></span>
+            </label>
+            <p className="text-sm text-slate-500">Form numbers (AF-2026-0001…) are given by the ERP.</p>
+          </Group>
+        </div>
+      </section>
+      {saveBar}
+    </div>
+  );
+
+  // part === 'questions'
   return (
     <div className="space-y-4">
-      <ReceptionQr branchId={branchId} canEdit={canEdit} />
-
-      <section className="card p-4 sm:p-5 space-y-4" aria-label="Counselling and application fee">
-        <h2 className="font-semibold text-slate-900">Counselling &amp; application fee</h2>
-        <label className="flex items-start gap-3">
-          <input type="checkbox" className="mt-1 h-5 w-5" disabled={ro} checked={s.counselling_on} onChange={e => set('counselling_on', e.target.checked)} />
-          <span><b className="text-slate-900">Send parents to a counsellor</b><br />
-            <span className="text-sm text-slate-600">Enquiries taken at reception go to a free counsellor automatically (QR enquiries always do).</span></span>
-        </label>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Application form fee (₹)" htmlFor="set-fee" hint="0 = no fee. Collected by the counsellor; receipt made at admission.">
-            <input id="set-fee" className="input" inputMode="decimal" disabled={ro} value={String(s.application_fee)}
-              onChange={e => set('application_fee', Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} />
-          </Field>
-          <Field label="Receipt is made under fee" htmlFor="set-feetype" hint="Create an 'Application Fee' fee type in Fee Masters first.">
-            <select id="set-feetype" className="input" disabled={ro} value={s.application_fee_type} onChange={e => set('application_fee_type', e.target.value)}>
-              <option value="">Choose fee type</option>
-              {[...new Set([s.application_fee_type, ...feeTypes].filter(Boolean))].map(f => <option key={f} value={f}>{f}</option>)}
-            </select>
-          </Field>
-          <Field label="Days to bring the form back" htmlFor="set-days" hint="Default date the counsellor picks.">
-            <input id="set-days" className="input" inputMode="numeric" disabled={ro} value={String(s.form_return_days)}
-              onChange={e => set('form_return_days', Number(e.target.value.replace(/\D/g, '')) || 0)} />
-          </Field>
-          <Field label="Alert when a parent waits more than (minutes)" htmlFor="set-wait" hint="Shown to principal / admin on the dashboard.">
-            <input id="set-wait" className="input" inputMode="numeric" disabled={ro} value={String(s.wait_alert_minutes)}
-              onChange={e => set('wait_alert_minutes', Number(e.target.value.replace(/\D/g, '')) || 0)} />
-          </Field>
-          <Field label="Parents given to one counsellor at a time" htmlFor="set-max">
-            <select id="set-max" className="input" disabled={ro} value={s.max_parents_per_counsellor}
-              onChange={e => set('max_parents_per_counsellor', Number(e.target.value))}>
-              {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </Field>
-        </div>
-        <p className="text-sm text-slate-600">Application form numbers are given by the ERP (for example AF-2026-0001), one series per branch and year.</p>
-        <label className="flex items-center gap-3">
-          <input type="checkbox" className="h-5 w-5" disabled={ro} checked={s.print_slip_at_enquiry} onChange={e => set('print_slip_at_enquiry', e.target.checked)} />
-          <span className="text-sm text-slate-800">Print the fee slip when the enquiry is saved (off = give it after joining)</span>
-        </label>
-        <p className="text-sm text-slate-500">Fees per class are set in Finance › Fee Masters. Joining offers and discounts are the Admission schemes on this page.</p>
-      </section>
-
-      <section className="card p-4 sm:p-5 space-y-3" aria-label="Enquiry form fields">
-        <h2 className="font-semibold text-slate-900">Enquiry form questions</h2>
-        <p className="text-sm text-slate-600">Child's name, class, parent's name and mobile are always asked. Choose what else to ask (QR page and reception).</p>
-        <ul className="divide-y divide-slate-100">
+      <section className="card p-4 sm:p-5 space-y-4" aria-label="Enquiry form questions">
+        <p className="text-sm text-slate-600">Always asked: child's name, class, parent's name, mobile. Choose the rest (QR page and reception).</p>
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {(Object.keys(labels) as OptionalField[]).map(k => (
-            <li key={k} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span className="text-sm text-slate-800">{labels[k]}</span>
-              <div className="flex gap-1" role="radiogroup" aria-label={labels[k]}>
-                {(['off', 'optional', 'required'] as FieldState[]).map(st => (
-                  <button key={st} type="button" role="radio" aria-checked={s.fields[k] === st} disabled={ro}
-                    onClick={() => set('fields', { ...s.fields, [k]: st })}
-                    className={`min-h-[40px] rounded-full border px-3 text-xs font-medium ${s.fields[k] === st ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-600'}`}>
-                    {STATE_LABEL[st]}
-                  </button>
-                ))}
-              </div>
+            <li key={k} className="flex items-center justify-between gap-3 px-3 py-2">
+              <label htmlFor={`q-${k}`} className="text-sm text-slate-800">{labels[k]}</label>
+              <select id={`q-${k}`} className={`input w-36 shrink-0 ${s.fields[k] === 'off' ? 'text-slate-500' : 'font-medium'}`} disabled={ro}
+                value={s.fields[k]} onChange={e => set('fields', { ...s.fields, [k]: e.target.value as FieldState })}>
+                {(['off', 'optional', 'required'] as FieldState[]).map(st => <option key={st} value={st}>{STATE_LABEL[st]}</option>)}
+              </select>
             </li>
           ))}
         </ul>
         {s.fields.heard_from !== 'off' && (
-          <Field label='"How did you hear about us" choices (one per line)' htmlFor="set-heard">
-            <textarea id="set-heard" className="input min-h-[96px]" disabled={ro} value={heardText} onChange={e => setHeardText(e.target.value)} />
+          <Field label='Choices for "How did you hear about us"' htmlFor="set-heard" hint="One per line">
+            <textarea id="set-heard" className="input min-h-[88px]" disabled={ro} value={heardText} onChange={e => setHeardText(e.target.value)} />
           </Field>
         )}
+      </section>
 
-        <h3 className="pt-2 font-semibold text-slate-900">Your own questions</h3>
-        {s.custom_fields.length === 0 && <p className="text-sm text-slate-500">None yet. Example: "Board wanted" with choices CBSE / State.</p>}
-        <ul className="space-y-3">
+      <section className="card p-4 sm:p-5 space-y-3" aria-label="Your own questions">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-semibold text-slate-900">Your own questions</h3>
+          {canEdit && s.custom_fields.length < 10 && (
+            <Button size="sm" variant="secondary" icon={<Plus className="w-4 h-4" />}
+              onClick={() => set('custom_fields', [...s.custom_fields, { key: '', label: '', type: 'text', options: [], required: false }])}>
+              Add
+            </Button>
+          )}
+        </div>
+        {s.custom_fields.length === 0 && <p className="text-sm text-slate-500">None yet. Example: "Board wanted" with choices CBSE, State.</p>}
+        <ul className="space-y-2">
           {s.custom_fields.map((f, i) => (
             <li key={f.key || i} className="rounded-lg border border-slate-200 p-3 space-y-2">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto]">
-                <input className="input" maxLength={80} disabled={ro} value={f.label} onChange={e => setCustom(i, { label: e.target.value })} placeholder="Question" aria-label="Question" />
-                <select className="input" disabled={ro} value={f.type} onChange={e => setCustom(i, { type: e.target.value as CustomField['type'] })} aria-label="Answer type">
+              <div className="flex gap-2">
+                <input className="input flex-1" maxLength={80} disabled={ro} value={f.label} onChange={e => setCustom(i, { label: e.target.value })} placeholder="Question" aria-label="Question" />
+                {canEdit && (
+                  <button type="button" className="btn-icon shrink-0" aria-label="Remove question"
+                    onClick={() => set('custom_fields', s.custom_fields.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <select className="input w-auto" disabled={ro} value={f.type} onChange={e => setCustom(i, { type: e.target.value as CustomField['type'] })} aria-label="Answer type">
                   <option value="text">Text</option><option value="number">Number</option><option value="date">Date</option><option value="select">Choose from list</option>
                 </select>
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={ro} checked={f.required} onChange={e => setCustom(i, { required: e.target.checked })} /> Must fill</label>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" disabled={ro} checked={f.required} onChange={e => setCustom(i, { required: e.target.checked })} /> Must fill</label>
               </div>
               {f.type === 'select' && (
                 <input className="input" disabled={ro} value={f.options.join(', ')} placeholder="Choices, separated by commas"
                   onChange={e => setCustom(i, { options: e.target.value.split(',').map(x => x.trim()) })} aria-label="Choices" />
               )}
-              {canEdit && (
-                <Button size="sm" variant="ghost" icon={<Trash2 className="w-4 h-4" />}
-                  onClick={() => set('custom_fields', s.custom_fields.filter((_, n) => n !== i))}>Remove</Button>
-              )}
             </li>
           ))}
         </ul>
-        {canEdit && s.custom_fields.length < 10 && (
-          <Button variant="secondary" icon={<Plus className="w-4 h-4" />}
-            onClick={() => set('custom_fields', [...s.custom_fields, { key: '', label: '', type: 'text', options: [], required: false }])}>
-            Add a question
-          </Button>
-        )}
       </section>
-
-      {canEdit && (
-        <div className="flex justify-end">
-          <Button size="lg" icon={<Save className="w-5 h-5" />} loading={saving} onClick={save}>Save settings</Button>
-        </div>
-      )}
+      {saveBar}
     </div>
   );
 };

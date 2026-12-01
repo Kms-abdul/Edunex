@@ -14,7 +14,7 @@ const blank = (feeTypes: string[]): Draft => ({
   discount_type: 'NONE', discount_value: '', benefits: '', display_order: '0', is_active: true,
 });
 
-const SchemesSetup: React.FC<{ options: EnquiryOptions; branchId: number }> = ({ options, branchId }) => {
+const SchemesSetup: React.FC<{ options: EnquiryOptions; branchId: number; showLists?: boolean }> = ({ options, branchId, showLists = true }) => {
   const years = options.academic_years;
   const canEdit = options.can_manage_schemes;
   const [year, setYear] = useState(options.default_year || years[0]?.code || '');
@@ -249,7 +249,7 @@ const SchemesSetup: React.FC<{ options: EnquiryOptions; branchId: number }> = ({
         </section>
       )}
 
-      {canEdit && <DropdownSettings branchId={branchId} onChanged={() => setListsTick(n => n + 1)} />}
+      {showLists && canEdit && <DropdownSettings branchId={branchId} onChanged={() => setListsTick(n => n + 1)} />}
     </div>
   );
 };

@@ -6,14 +6,13 @@ import { EmptyState, ErrorState, Field, LoadingState, notify } from '../ui';
 import { EnquiryOptions, PrintData, enquiryApi, errorText, followupApi, yearLabel } from './enquiryApi';
 import NewEnquiry, { SlipView } from './NewEnquiry';
 import EnquiryList from './EnquiryList';
-import SchemesSetup from './SchemesSetup';
 import CallsList from './CallsList';
 import EnquiryDashboard from './EnquiryDashboard';
 import EnquiryHistory from './EnquiryHistory';
 import ApplicationsList from './ApplicationsList';
 import CounsellorDesk from './CounsellorDesk';
 import VisitorsBoard from './VisitorsBoard';
-import EnquirySettings from './EnquirySettings';
+import EnquirySettingsHome from './EnquirySettingsHome';
 
 type Tab = 'new' | 'desk' | 'visitors' | 'calls' | 'list' | 'applications' | 'dashboard' | 'schemes';
 const BRANCH_KEY = 'kampusops.enquiryBranch';
@@ -147,12 +146,7 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
   } else if (tab === 'list') {
     body = <EnquiryList key={`list-${branchId}`} options={options} branchId={branchId} onOpen={openEnquiry} />;
   } else {
-    body = (
-      <div className="space-y-6">
-        <EnquirySettings key={`set-${branchId}`} options={options} branchId={branchId} />
-        <SchemesSetup key={branchId} options={options} branchId={branchId} />
-      </div>
-    );
+    body = <EnquirySettingsHome key={`set-${branchId}`} options={options} branchId={branchId} />;
   }
 
   return (
