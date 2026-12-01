@@ -540,6 +540,26 @@ def enquiry_dashboard(current_user):
     names = _user_names(c[0] for c in callers)
     calls_made = sum(c[1] for c in callers)
 
+    # Counsellors: parents they own (first counsellor keeps the credit), forms given, admitted
+    from enquiry_models import EnquiryFeeCollection
+    owned = (db.session.query(Enquiry.counsellor_id, func.count(Enquiry.id),
+                              func.sum(case((Enquiry.form_taken_at.isnot(None), 1), else_=0)),
+                              func.sum(case((Enquiry.status == "ADMITTED", 1), else_=0)))
+             .filter(Enquiry.branch_id == branch.id, Enquiry.status != "CANCELLED", Enquiry.counsellor_id.isnot(None),
+                     Enquiry.enquiry_date >= start, Enquiry.enquiry_date <= end)
+             .group_by(Enquiry.counsellor_id).all())
+    held = dict(db.session.query(EnquiryFeeCollection.collected_by, func.sum(EnquiryFeeCollection.amount))
+                .filter(EnquiryFeeCollection.branch_id == branch.id, EnquiryFeeCollection.status == "HELD")
+                .group_by(EnquiryFeeCollection.collected_by).all())
+    cnames = _user_names([o[0] for o in owned] + list(held.keys()))
+    counsellors = {}
+    for uid, n, forms, adm in owned:
+        counsellors[uid] = {"name": cnames.get(uid) or "Unknown", "parents": int(n), "forms": int(forms or 0),
+                            "admitted": int(adm or 0), "fee_held": float(held.get(uid) or 0)}
+    for uid, amt in held.items():
+        counsellors.setdefault(uid, {"name": cnames.get(uid) or "Unknown", "parents": 0, "forms": 0, "admitted": 0,
+                                     "fee_held": float(amt or 0)})
+
     return jsonify({
         "from": start.isoformat(), "to": end.isoformat(), "today": today.isoformat(),
         "tiles": {
@@ -561,6 +581,7 @@ def enquiry_dashboard(current_user):
             "overdue": open_q.filter(Enquiry.next_follow_up_date < today).count(),
         },
         "reasons": [{"reason": r or "Not given", "count": c} for r, c in reasons],
+        "counsellors": sorted(counsellors.values(), key=lambda x: (-x["admitted"], -x["forms"], x["name"])),
         "callers": sorted(({"name": names.get(uid) or "Unknown", "calls": int(n), "joined": int(j or 0)}
                            for uid, n, j in callers), key=lambda x: -x["calls"]),
     })

@@ -72,7 +72,7 @@ const Administration: React.FC<AdministrationProps> = ({ navigateTo }) => {
             iconBg: 'bg-amber-50',
             iconColor: 'text-amber-600',
             page: 'enquiry',
-            permission: ['administration.enquiry.enquiry', 'administration.enquiry.schemes', 'administration.enquiry.followup', 'administration.enquiry.dashboard'],
+            permission: ['administration.enquiry.enquiry', 'administration.enquiry.schemes', 'administration.enquiry.followup', 'administration.enquiry.dashboard', 'administration.enquiry.counsel'],
         },
         {
             id: 'hostel',

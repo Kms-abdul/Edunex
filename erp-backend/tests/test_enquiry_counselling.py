@@ -295,3 +295,16 @@ def test_fee_returned_and_new_qr(cenv):
     r = c.post("/api/enquiry/qr/new", json={"branch_id": A}, headers=h("su"))
     assert r.status_code == 200 and r.get_json()["token"] != old
     assert c.get(f"/api/public/enquire/{old}").status_code == 404
+
+
+def test_dashboard_counsellor_table(cenv):
+    d = cenv["c"].get("/api/enquiry/dashboard", query_string={"branch_id": cenv["ids"]["A"]},
+                      headers=cenv["h"]("su")).get_json()
+    rows = {r["name"]: r for r in d["counsellors"]}
+    assert rows["c1"]["admitted"] == 1 and rows["c1"]["forms"] >= 1
+    assert rows["c2"]["forms"] >= 1
+
+
+def test_counsellor_can_open_the_module(cenv):
+    r = cenv["c"].get("/api/enquiry/options", headers=cenv["h"]("c1"))
+    assert r.status_code == 200 and r.json["branches"]

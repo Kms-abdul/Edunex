@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { ErrorState, LoadingState } from '../ui';
-import { DashboardData, errorText, followupApi, niceDate } from './enquiryApi';
+import { DashboardData, FeeRow, VisitRow, counsellingApi, errorText, followupApi, minutesText, niceDate, rupees } from './enquiryApi';
 
 const PERIODS = [
   { id: 'today', label: 'Today' }, { id: 'week', label: 'This week' },
@@ -23,11 +24,25 @@ const Tile: React.FC<{ label: string; value: React.ReactNode; hint?: string; ton
 };
 
 /** Enquiry numbers for the principal / admin. "To call" tiles always show the work waiting right now. */
-const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void }> = ({ branchId, onGoToCalls }) => {
+const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; onGoToVisitors?: () => void }> = ({ branchId, onGoToCalls, onGoToVisitors }) => {
   const [period, setPeriod] = useState('month');
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  // Parents waiting too long right now, and application fees still with counsellors
+  const [late, setLate] = useState<{ visits: VisitRow[]; minutes: number } | null>(null);
+  const [fees, setFees] = useState<{ collections: FeeRow[]; by_counsellor: { name: string; count: number; amount: number }[]; total: number } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const load = () => counsellingApi.board(branchId)
+      .then(b => live && setLate({ visits: b.visits.filter(v => v.too_long), minutes: b.wait_alert_minutes }))
+      .catch(() => live && setLate(null));
+    load();
+    counsellingApi.fees(branchId, 'HELD').then(f => live && setFees(f)).catch(() => live && setFees(null));
+    const t = window.setInterval(() => { if (!document.hidden) load(); }, 30000);
+    return () => { live = false; window.clearInterval(t); };
+  }, [branchId, reload]);
 
   useEffect(() => {
     let live = true;
@@ -50,6 +65,18 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void }>
         ))}
       </div>
 
+      {late && late.visits.length > 0 && (
+        <button type="button" onClick={onGoToVisitors} role="alert"
+          className="flex w-full items-start gap-3 rounded-xl border border-red-300 bg-red-50 p-3 text-left text-sm text-red-800">
+          <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0" />
+          <span>
+            <b>{late.visits.length} parent{late.visits.length > 1 ? 's are' : ' is'} waiting more than {late.minutes} minutes.</b>{' '}
+            {late.visits.slice(0, 4).map(v => `${v.guardian_name} (${minutesText(v.waiting_minutes)}${v.counsellor ? `, ${v.counsellor}` : ''})`).join(' · ')}
+            <span className="block underline underline-offset-2">Open Visitors today</span>
+          </span>
+        </button>
+      )}
+
       {error ? <ErrorState message={error} onRetry={() => setReload(n => n + 1)} /> : !data ? <LoadingState /> : (
         <>
           <section aria-label="Work waiting now">
@@ -70,7 +97,9 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void }>
               <Tile label="Called" value={data.tiles.called} hint={`${data.tiles.not_called} not called yet`} />
               <Tile label="In follow-up" value={data.tiles.in_follow_up} hint={`${data.tiles.visits_planned} planning a visit`} />
               <Tile label="Calls made" value={data.tiles.calls_made} />
-              <Tile label="Joined" value={data.tiles.joined} tone="text-emerald-700" hint={`${data.tiles.joined_percent}% of enquiries`} />
+              <Tile label="Forms given" value={data.tiles.forms_taken ?? 0} hint={`${data.tiles.form_pending ?? 0} not brought back yet`} />
+              <Tile label="Admitted" value={data.tiles.admitted ?? 0} tone="text-emerald-700" hint={`${data.tiles.admitted_percent ?? 0}% of enquiries`} />
+              <Tile label="Joined" value={data.tiles.joined} tone="text-emerald-700" hint={`Confirmed or admitted · ${data.tiles.joined_percent}%`} />
               <Tile label="Not interested" value={data.tiles.not_interested} tone="text-red-600" />
             </div>
           </section>
@@ -91,6 +120,44 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void }>
                 </ul>
               )}
             </section>
+
+            <section className="card p-4" aria-label="Counsellors">
+              <h2 className="font-semibold text-slate-900">Counsellors</h2>
+              {!data.counsellors || data.counsellors.length === 0 ? <p className="mt-2 text-sm text-slate-500">No counselling in this period.</p> : (
+                <table className="mt-2 w-full text-sm">
+                  <thead><tr className="text-left text-slate-500">
+                    <th className="py-1.5 font-medium">Name</th><th className="py-1.5 text-right font-medium">Parents</th>
+                    <th className="py-1.5 text-right font-medium">Forms</th><th className="py-1.5 text-right font-medium">Admitted</th>
+                    <th className="py-1.5 text-right font-medium">Fee with them</th></tr></thead>
+                  <tbody>
+                    {data.counsellors.map(c => (
+                      <tr key={c.name} className="border-t border-slate-100">
+                        <td className="py-2">{c.name}</td>
+                        <td className="py-2 text-right tabular-nums">{c.parents}</td>
+                        <td className="py-2 text-right tabular-nums">{c.forms}</td>
+                        <td className="py-2 text-right tabular-nums text-emerald-700 font-semibold">{c.admitted}</td>
+                        <td className={`py-2 text-right tabular-nums ${c.fee_held ? 'text-amber-700 font-semibold' : ''}`}>{rupees(c.fee_held)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+
+            {fees && fees.collections.length > 0 && (
+              <section className="card p-4" aria-label="Application fees not receipted yet">
+                <h2 className="font-semibold text-slate-900">Application fees not receipted yet · {rupees(fees.total)}</h2>
+                <p className="text-sm text-slate-500">Money collected with the form. The receipt is made when the student is admitted.</p>
+                <ul className="mt-2 divide-y divide-slate-100 text-sm">
+                  {fees.collections.slice(0, 20).map(f => (
+                    <li key={f.id} className="flex justify-between gap-2 py-2">
+                      <span className="min-w-0">{f.student_name} · {f.enquiry_no}{f.form_no ? ` · Form ${f.form_no}` : ''}<span className="block text-xs text-slate-500">with {f.collected_by} · {f.payment_mode}</span></span>
+                      <span className="tabular-nums font-semibold">{rupees(f.amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             <section className="card p-4" aria-label="Calls by team member">
               <h2 className="font-semibold text-slate-900">Calls by team member</h2>

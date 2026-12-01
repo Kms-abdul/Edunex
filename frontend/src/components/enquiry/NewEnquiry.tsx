@@ -6,6 +6,8 @@ import {
   rupees, niceDate, yearLabel, joinWindow, discountLabel, aadhaarLooksRight, isDeskScreen, StudentType,
 } from './enquiryApi';
 import { EnquirySlip, SlipPrintPortal, printSlip } from './EnquirySlip';
+import ExtraFields, { EMPTY_EXTRA, ExtraValues, checkExtra, extraPayload } from './ExtraFields';
+import { FormConfig, counsellingApi } from './enquiryApi';
 
 const YEAR_KEY = 'kampusops.enquiryYear';
 const EMPTY = { student_name: '', guardian_name: '', class_name: '', contact: '', aadhaar: '' };
@@ -97,11 +99,24 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [check, setCheck] = useState<CheckResult | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState<{ id: number; data: PrintData } | null>(null);
+  const [saved, setSaved] = useState<{ id: number; data: PrintData; title: string; autoPrint: boolean } | null>(null);
+  // The school's own questions (Enquiry settings); Aadhaar keeps its own box below (earlier-visit check)
+  const [cfg, setCfg] = useState<FormConfig | null>(null);
+  const [extra, setExtra] = useState<ExtraValues>(EMPTY_EXTRA);
+  const [printAtEnquiry, setPrintAtEnquiry] = useState(true);
   const desk = isDeskScreen();
   const firstInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => { try { localStorage.setItem(YEAR_KEY, year); } catch { /* ignore */ } }, [year]);
+
+  useEffect(() => {
+    counsellingApi.settings(branchId).then(r => {
+      setCfg({ fields: r.settings.fields, labels: r.labels, heard_from_options: r.settings.heard_from_options, custom_fields: r.settings.custom_fields });
+      setPrintAtEnquiry(r.settings.print_slip_at_enquiry);
+    }).catch(() => setCfg(null));
+  }, [branchId]);
+  const extraCfg = useMemo(() => (cfg ? { ...cfg, fields: { ...cfg.fields, aadhaar: 'off' as const } } : null), [cfg]);
+  const aadhaarRequired = cfg?.fields.aadhaar === 'required';
 
   useEffect(() => {
     setClasses(null);
@@ -145,7 +160,9 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
     if (form.guardian_name.trim().length < 2) e.guardian_name = 'Please type the guardian name.';
     if (!form.class_name) e.class_name = 'Please choose the class.';
     if (!/^[6-9]\d{9}$/.test(phoneDigits)) e.contact = 'Please type a 10-digit mobile number.';
-    if (aadhaarDigits && aadhaarDigits.length !== 12) e.aadhaar = 'Aadhaar has 12 digits. Leave it empty if the parent does not have it.';
+    if (extraCfg) Object.assign(e, checkExtra(extraCfg, extra));
+    if (aadhaarRequired && !aadhaarDigits) e.aadhaar = 'Please type the Aadhaar number.';
+    else if (aadhaarDigits && aadhaarDigits.length !== 12) e.aadhaar = 'Aadhaar has 12 digits. Leave it empty if the parent does not have it.';
     else if (aadhaarDigits && /^[01]/.test(aadhaarDigits)) e.aadhaar = 'An Aadhaar number never starts with 0 or 1. Please check the number.';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -161,9 +178,13 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
     if (saving || !validate() || sameYear) return;
     setSaving(true);
     try {
-      const res = await enquiryApi.create({ branch_id: branchId, academic_year: year, student_type: studentType, ...form, contact: phoneDigits, aadhaar: aadhaarDigits });
+      const res = await enquiryApi.create({
+        branch_id: branchId, academic_year: year, student_type: studentType, ...extraPayload(extra), ...form,
+        contact: phoneDigits, aadhaar: aadhaarDigits,
+      });
       if (res.enquiry.print) {
-        setSaved({ id: res.enquiry.id, data: res.enquiry.print });
+        // The message says which counsellor to send the parent to; the fee slip prints now only if the school wants it
+        setSaved({ id: res.enquiry.id, data: res.enquiry.print, title: res.message, autoPrint: desk && res.print_slip !== false });
         notify.success(res.message);
       }
     } catch (err: any) {
@@ -177,7 +198,7 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
   };
 
   const startNew = () => {
-    setSaved(null); setForm(EMPTY); setStudentType('NEW'); setErrors({}); setCheck(null); setQuote(null);
+    setSaved(null); setForm(EMPTY); setExtra(EMPTY_EXTRA); setStudentType('NEW'); setErrors({}); setCheck(null); setQuote(null);
     window.setTimeout(() => firstInput.current?.focus(), 50);
   };
 
@@ -185,8 +206,8 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
 
   if (saved) {
     return (
-      <SlipView enquiryId={saved.id} data={saved.data} yearName={yearName} title={`Enquiry ${saved.data.enquiry_no} saved`}
-        autoPrint={desk} onNew={startNew} />
+      <SlipView enquiryId={saved.id} data={saved.data} yearName={yearName} title={saved.title}
+        autoPrint={saved.autoPrint} onNew={startNew} />
     );
   }
 
@@ -238,13 +259,20 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
               value={form.contact} onChange={e => set('contact', digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" />
           </Field>
         </div>
-        <Field label="Student Aadhaar" htmlFor="enq-aadhaar" error={errors.aadhaar}
+        <Field label="Student Aadhaar" htmlFor="enq-aadhaar" error={errors.aadhaar} required={aadhaarRequired}
           hint={aadhaarDigits.length === 12 && !aadhaarLooksRight(aadhaarDigits)
             ? <span className="text-amber-700">This number may have a typing mistake. Please check it with the parent. You can still save.</span>
             : 'Optional. Used to see if this child came before. Printed as XXXX XXXX 1234.'}>
           <input id="enq-aadhaar" className="input tracking-wider" inputMode="numeric" autoComplete="off" maxLength={14}
             value={form.aadhaar} onChange={e => set('aadhaar', groupAadhaar(e.target.value))} placeholder="1234 5678 9012" />
         </Field>
+
+        {extraCfg && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <ExtraFields cfg={extraCfg} value={extra} errors={errors} idPrefix="enq"
+              onChange={v => { setExtra(v); setErrors(e => { const n = { ...e }; Object.keys(n).forEach(k => { if (!(k in EMPTY)) delete n[k]; }); return n; }); }} />
+          </div>
+        )}
 
         {/* Earlier visits */}
         {sameYear && (
@@ -324,7 +352,7 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
       <div className="lg:col-span-12">
         <ActionBar note={sameYear ? 'This child already has an enquiry for this year. Open it instead.' : undefined}>
           <Button size="lg" icon={<Printer className="w-5 h-5" />} loading={saving} disabled={!!sameYear} onClick={save}>
-            {desk ? 'Save & Print' : 'Save'}
+            {desk && printAtEnquiry ? 'Save & Print' : 'Save'}
           </Button>
         </ActionBar>
       </div>

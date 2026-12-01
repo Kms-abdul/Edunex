@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ClipboardList, PlusCircle, List, Gift, Phone, BarChart3, FileCheck2 } from 'lucide-react';
+import { ClipboardList, PlusCircle, List, Gift, Phone, BarChart3, FileCheck2, Users, UserRound } from 'lucide-react';
 import type { Page } from '../../App';
 import { useAuth } from '../../contexts/AuthContext';
 import { EmptyState, ErrorState, Field, LoadingState, notify } from '../ui';
@@ -11,8 +11,11 @@ import CallsList from './CallsList';
 import EnquiryDashboard from './EnquiryDashboard';
 import EnquiryHistory from './EnquiryHistory';
 import ApplicationsList from './ApplicationsList';
+import CounsellorDesk from './CounsellorDesk';
+import VisitorsBoard from './VisitorsBoard';
+import EnquirySettings from './EnquirySettings';
 
-type Tab = 'new' | 'calls' | 'list' | 'applications' | 'dashboard' | 'schemes';
+type Tab = 'new' | 'desk' | 'visitors' | 'calls' | 'list' | 'applications' | 'dashboard' | 'schemes';
 const BRANCH_KEY = 'kampusops.enquiryBranch';
 
 /**
@@ -26,11 +29,14 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
   const canCalls = hasPermission('administration.enquiry.followup', 'read');
   const canCallWrite = hasPermission('administration.enquiry.followup', 'write');
   const canDashboard = hasPermission('administration.enquiry.dashboard', 'read');
+  const canCounsel = hasPermission('administration.enquiry.counsel', 'read');
 
   // Dashboard first: the module opens on it
   const tabs = ([
     canDashboard && { id: 'dashboard', label: 'Dashboard', short: 'Dashboard', icon: <BarChart3 className="w-4 h-4" /> },
+    canCounsel && { id: 'desk', label: 'My parents', short: 'My parents', icon: <UserRound className="w-4 h-4" /> },
     canEnquiry && { id: 'new', label: 'New enquiry', short: 'New', icon: <PlusCircle className="w-4 h-4" /> },
+    (canEnquiry || canDashboard) && { id: 'visitors', label: 'Visitors today', short: 'Visitors', icon: <Users className="w-4 h-4" /> },
     canCalls && { id: 'calls', label: 'Calls', short: 'Calls', icon: <Phone className="w-4 h-4" /> },
     canEnquiry && { id: 'list', label: 'Enquiry list', short: 'List', icon: <List className="w-4 h-4" /> },
     (canEnquiry || canCalls) && { id: 'applications', label: 'Admission forms', short: 'Forms', icon: <FileCheck2 className="w-4 h-4" /> },
@@ -106,18 +112,28 @@ const EnquiryModule: React.FC<{ navigateTo?: (page: Page) => void }> = ({ naviga
         )}
       </div>
     );
+  } else if (tab === 'desk') {
+    body = <CounsellorDesk key={`desk-${branchId}`} branchId={branchId} onOpen={id => openEnquiry(id)} />;
+  } else if (tab === 'visitors') {
+    body = <VisitorsBoard key={`vis-${branchId}`} branchId={branchId} onOpen={id => openEnquiry(id)} />;
   } else if (tab === 'new') {
     body = <NewEnquiry key={branchId} options={options} branchId={branchId} onOpenEnquiry={openEnquiry} />;
   } else if (tab === 'calls') {
     body = <CallsList key={`calls-${branchId}`} branchId={branchId} canCall={canCallWrite} onOpen={openEnquiry} onCountChange={setCallsDue} />;
   } else if (tab === 'dashboard') {
-    body = <EnquiryDashboard key={`dash-${branchId}`} branchId={branchId} onGoToCalls={canCalls ? () => setTab('calls') : undefined} />;
+    body = <EnquiryDashboard key={`dash-${branchId}`} branchId={branchId} onGoToCalls={canCalls ? () => setTab('calls') : undefined}
+      onGoToVisitors={() => setTab('visitors')} />;
   } else if (tab === 'applications') {
     body = <ApplicationsList key={`apps-${branchId}`} branchId={branchId} navigateTo={navigateTo} />;
   } else if (tab === 'list') {
     body = <EnquiryList key={`list-${branchId}`} options={options} branchId={branchId} onOpen={openEnquiry} />;
   } else {
-    body = <SchemesSetup key={branchId} options={options} branchId={branchId} />;
+    body = (
+      <div className="space-y-6">
+        <EnquirySettings key={`set-${branchId}`} options={options} branchId={branchId} />
+        <SchemesSetup key={branchId} options={options} branchId={branchId} />
+      </div>
+    );
   }
 
   return (

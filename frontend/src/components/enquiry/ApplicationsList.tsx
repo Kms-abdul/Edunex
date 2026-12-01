@@ -83,6 +83,7 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
                   <div className="min-w-0">
                     <p className="text-[15px] font-semibold text-slate-900">{a.student_name} <span className="font-normal text-slate-500">· Class {a.class_name}</span></p>
                     <p className="text-sm text-slate-600">{a.guardian_name} · {a.contact}</p>
+                    {a.channel === 'PAPER' && <p className="mt-0.5 text-xs font-medium text-indigo-700">Paper form: type the details from the form</p>}
                   </div>
                   <Badge tone={a.expired ? 'danger' : TONE[a.status]}>{a.expired ? 'Link expired' : APPLICATION_STATUS_LABEL[a.status]}</Badge>
                 </div>

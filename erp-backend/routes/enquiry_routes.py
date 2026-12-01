@@ -38,8 +38,12 @@ PERM_FOLLOWUP = "administration.enquiry.followup"
 PERM_DASHBOARD = "administration.enquiry.dashboard"
 
 
+PERM_COUNSEL = "administration.enquiry.counsel"
+
+
 def can_see_module(user):
-    return any(has_permission(user, p, "read") for p in (PERM_ENQUIRY, PERM_SCHEMES, PERM_FOLLOWUP, PERM_DASHBOARD))
+    return any(has_permission(user, p, "read")
+               for p in (PERM_ENQUIRY, PERM_SCHEMES, PERM_FOLLOWUP, PERM_DASHBOARD, PERM_COUNSEL))
 PAGE_SIZE = 20
 
 

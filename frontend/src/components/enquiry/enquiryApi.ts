@@ -134,7 +134,7 @@ export const enquiryApi = {
   check: (branchId: number, year: string, aadhaar: string, contact: string) =>
     api.post<CheckResult>('/enquiry/check', { branch_id: branchId, academic_year: year, aadhaar, contact }).then(r => r.data),
   create: (body: Record<string, unknown>) =>
-    api.post<{ message: string; enquiry: EnquiryRow }>('/enquiry', body).then(r => r.data),
+    api.post<{ message: string; enquiry: EnquiryRow; visit?: VisitRow; print_slip?: boolean }>('/enquiry', body).then(r => r.data),
   list: (params: Record<string, unknown>) =>
     api.get<{ enquiries: EnquiryRow[]; total: number; page: number; page_size: number; not_printed: number }>('/enquiry', { params }).then(r => r.data),
   markPrinted: (id: number) => api.post<{ enquiry: EnquiryRow }>(`/enquiry/${id}/printed`).then(r => r.data.enquiry),
@@ -173,14 +173,15 @@ export const discountLabel = (type: DiscountType, value: number) =>
 /* ------------------------------------------------------------------ follow-up calls (step 2) */
 export type Outcome = 'CALL_LATER' | 'NO_ANSWER' | 'WILL_VISIT' | 'JOINED' | 'NOT_INTERESTED' | 'WRONG_NUMBER';
 export type CallSlot = 'MORNING' | 'AFTERNOON' | 'EVENING';
-export type EnquiryStatus = 'NEW' | 'FOLLOW_UP' | 'JOINED' | 'CLOSED' | 'CANCELLED';
+export type EnquiryStatus = 'NEW' | 'FOLLOW_UP' | 'FORM_TAKEN' | 'JOINED' | 'ADMITTED' | 'CLOSED' | 'CANCELLED';
 
 export const SLOT_LABEL: Record<CallSlot, string> = { MORNING: 'Morning', AFTERNOON: 'Afternoon', EVENING: 'Evening' };
 export const STATUS_LABEL: Record<EnquiryStatus, string> = {
-  NEW: 'Not called yet', FOLLOW_UP: 'Follow-up', JOINED: 'Joined', CLOSED: 'Not interested', CANCELLED: 'Cancelled',
+  NEW: 'New', FOLLOW_UP: 'Follow-up', FORM_TAKEN: 'Form taken', JOINED: 'Confirmed', ADMITTED: 'Admitted',
+  CLOSED: 'Not interested', CANCELLED: 'Cancelled',
 };
 export const statusTone = (s?: string) =>
-  (s === 'JOINED' ? 'success' : s === 'CLOSED' ? 'danger' : s === 'FOLLOW_UP' ? 'brand' : s === 'CANCELLED' ? 'neutral' : 'warning') as
+  (s === 'JOINED' || s === 'ADMITTED' || s === 'FORM_TAKEN' ? 'success' : s === 'CLOSED' ? 'danger' : s === 'FOLLOW_UP' ? 'brand' : s === 'CANCELLED' ? 'neutral' : 'warning') as
     'success' | 'danger' | 'brand' | 'warning' | 'neutral';
 
 export interface CallRow {
@@ -203,7 +204,9 @@ export interface DashboardData {
   tiles: {
     enquiries: number; called: number; not_called: number; in_follow_up: number; visits_planned: number;
     joined: number; not_interested: number; joined_percent: number; calls_made: number; to_call_today: number; overdue: number;
+    forms_taken?: number; form_pending?: number; admitted?: number; admitted_percent?: number;
   };
+  counsellors?: { name: string; parents: number; forms: number; admitted: number; fee_held: number }[];
   reasons: { reason: string; count: number }[];
   callers: { name: string; calls: number; joined: number }[];
 }
@@ -267,7 +270,7 @@ export interface ApplicationRow {
   id: number; enquiry_id: number; status: ApplicationStatus; student_name: string; guardian_name: string | null;
   class_name: string | null; academic_year: string | null; contact: string | null; enquiry_no: string | null;
   expires_at: string | null; expired: boolean; submitted_at: string | null; opened_at: string | null;
-  student_id: number | null; has_aadhaar_doc: boolean; send_count: number;
+  student_id: number | null; has_aadhaar_doc: boolean; send_count: number; channel?: 'ONLINE' | 'PAPER';
   data?: Record<string, any>; branch_name?: string | null; aadhaar_doc_name?: string | null;
 }
 
@@ -305,8 +308,94 @@ export const applicationApi = {
   get: (id: number) => api.get<{ application: ApplicationRow }>(`/enquiry/applications/${id}`).then(r => r.data.application),
   doc: (id: number) => api.get(`/enquiry/applications/${id}/aadhaar-doc`, { responseType: 'blob' }).then(r => r.data as Blob),
   admit: (id: number, studentId: number) =>
-    api.post<{ message: string }>(`/enquiry/applications/${id}/admit`, { student_id: studentId }).then(r => r.data),
+    api.post<{ message: string; fee_note?: string | null }>(`/enquiry/applications/${id}/admit`, { student_id: studentId }).then(r => r.data),
 };
 
 /** Hand-over to Add Student: the office opens the parent's form as a filled-in Add Student form. */
 export const ADMISSION_PREFILL_KEY = 'kampusops.admissionPrefill';
+
+
+/* ------------------------------------------------------------------ counselling (QR enquiry, counsellors) */
+export type FieldState = 'off' | 'optional' | 'required';
+export type OptionalField = 'relation' | 'aadhaar' | 'dob' | 'previous_school' | 'heard_from' | 'email' | 'address';
+export interface CustomField { key: string; label: string; type: 'text' | 'number' | 'date' | 'select'; options: string[]; required: boolean }
+export interface FormConfig {
+  fields: Record<OptionalField, FieldState>;
+  labels: Record<OptionalField, string>;
+  heard_from_options: string[];
+  custom_fields: CustomField[];
+}
+export interface EnquirySettingsData {
+  counselling_on: boolean; application_fee: number; application_fee_type: string; form_no_required: boolean;
+  form_return_days: number; wait_alert_minutes: number; max_parents_per_counsellor: number; print_slip_at_enquiry: boolean;
+  fields: Record<OptionalField, FieldState>; heard_from_options: string[]; custom_fields: CustomField[];
+}
+export type VisitStatus = 'WAITING' | 'ASSIGNED' | 'IN_PROGRESS' | 'DONE' | 'LEFT';
+export type VisitOutcome = 'FORM_TAKEN' | 'FORM_FILLED' | 'FORM_SUBMITTED' | 'FOLLOW_UP' | 'DECLINED';
+export interface FeeRow {
+  id: number; enquiry_id: number; amount: number; payment_mode: string; transaction_ref: string | null;
+  status: 'HELD' | 'RECEIPTED' | 'RETURNED'; receipt_no: string | null; collected_by: string | null;
+  collected_at: string | null; enquiry_no?: string | null; student_name?: string | null; form_no?: string | null;
+}
+export interface VisitRow {
+  id: number; enquiry_id: number; visit_no: number; purpose: 'ENQUIRY' | 'SUBMIT_FORM' | 'REVISIT';
+  source: 'RECEPTION' | 'QR' | 'PHONE'; status: VisitStatus; outcome: VisitOutcome | null; note: string | null;
+  arrived_at: string | null; assigned_at: string | null; started_at: string | null; finished_at: string | null;
+  counsellor_id: number | null; counsellor: string | null; desk: string | null; waiting_minutes: number;
+  enquiry_no: string | null; student_name: string | null; guardian_name: string | null; class_name: string | null;
+  contact: string | null; enquiry_status: EnquiryStatus | null; owner_id: number | null; owner: string | null;
+  form_no: string | null; too_long?: boolean; fee?: FeeRow | null;
+}
+export const VISIT_PURPOSE_LABEL: Record<VisitRow['purpose'], string> = {
+  ENQUIRY: 'New enquiry', SUBMIT_FORM: 'Bringing the form back', REVISIT: 'Came again',
+};
+export const VISIT_STATUS_LABEL: Record<VisitStatus, string> = {
+  WAITING: 'Waiting for counsellor', ASSIGNED: 'Sent to counsellor', IN_PROGRESS: 'With counsellor', DONE: 'Done', LEFT: 'Left',
+};
+export const OUTCOME_TEXT: Record<VisitOutcome, string> = {
+  FORM_TAKEN: 'Form given, will bring later', FORM_FILLED: 'Form given and filled', FORM_SUBMITTED: 'Filled form received',
+  FOLLOW_UP: 'Will think, follow up', DECLINED: 'Not joining',
+};
+export interface CounsellorMe {
+  state: 'AVAILABLE' | 'AWAY'; desk: string; can_take: boolean; queue: VisitRow[]; done_today: number;
+  waiting_in_branch: number; fees_held: { count: number; amount: number };
+  settings: { application_fee: number; form_return_days: number; form_no_required: boolean };
+  today: string; reject_reasons: string[]; call_results: string[];
+}
+export interface BoardData {
+  visits: VisitRow[]; counts: Record<VisitStatus, number>; wait_alert_minutes: number; can_manage: boolean;
+  counsellors: { user_id: number; name: string | null; state: 'AVAILABLE' | 'AWAY'; desk: string | null; with_parents: number }[];
+}
+export const minutesText = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`);
+
+export const counsellingApi = {
+  settings: (branchId: number) =>
+    api.get<{ settings: EnquirySettingsData; labels: Record<OptionalField, string>; can_edit: boolean }>(
+      '/enquiry/settings', { params: { branch_id: branchId } }).then(r => r.data),
+  saveSettings: (branchId: number, settings: Partial<EnquirySettingsData>) =>
+    api.put<{ message: string; settings: EnquirySettingsData }>('/enquiry/settings', { branch_id: branchId, settings }).then(r => r.data),
+  qr: (branchId: number) =>
+    api.get<{ token: string; form_path: string; branch_name: string }>('/enquiry/qr', { params: { branch_id: branchId } }).then(r => r.data),
+  newQr: (branchId: number) =>
+    api.post<{ message: string; token: string; form_path: string }>('/enquiry/qr/new', { branch_id: branchId }).then(r => r.data),
+  me: (branchId: number) => api.get<CounsellorMe>('/enquiry/counsel/me', { params: { branch_id: branchId } }).then(r => r.data),
+  setState: (branchId: number, state: 'AVAILABLE' | 'AWAY', desk?: string) =>
+    api.post<{ message: string }>('/enquiry/counsel/state', { branch_id: branchId, state, desk }).then(r => r.data),
+  start: (visitId: number) => api.post<{ message: string }>(`/enquiry/visits/${visitId}/start`).then(r => r.data),
+  finish: (visitId: number, body: Record<string, unknown>) =>
+    api.post<{ message: string; enquiry_status: EnquiryStatus }>(`/enquiry/visits/${visitId}/finish`, body).then(r => r.data),
+  left: (visitId: number) => api.post<{ message: string }>(`/enquiry/visits/${visitId}/left`).then(r => r.data),
+  assign: (visitId: number, counsellorId: number) =>
+    api.post<{ message: string }>(`/enquiry/visits/${visitId}/assign`, { counsellor_id: counsellorId }).then(r => r.data),
+  cameAgain: (enquiryId: number) =>
+    api.post<{ message: string; visit: VisitRow }>(`/enquiry/${enquiryId}/visit`).then(r => r.data),
+  board: (branchId: number) => api.get<BoardData>('/enquiry/visits/board', { params: { branch_id: branchId } }).then(r => r.data),
+  fees: (branchId: number, status: FeeRow['status'] = 'HELD') =>
+    api.get<{ collections: FeeRow[]; by_counsellor: { name: string; count: number; amount: number }[]; total: number }>(
+      '/enquiry/fee-collections', { params: { branch_id: branchId, status } }).then(r => r.data),
+  returnFee: (feeId: number, note: string) =>
+    api.post<{ message: string }>(`/enquiry/fee-collections/${feeId}/return`, { note }).then(r => r.data),
+};
+
+/** The reception QR opens this address (no login). */
+export const enquiryQrLink = (formPath: string) => `${publicAppBase()}/${formPath}`;

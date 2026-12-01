@@ -110,7 +110,22 @@ const applyToken = (): string | null => {
   return m ? m[1] : null;
 };
 
+// Reception QR: the parent's enquiry page (?enquire=<code>), also without login
+const PublicEnquiryForm = React.lazy(() => import('./components/enquiry/PublicEnquiryForm'));
+const enquireCode = (): string | null => {
+  const q = new URLSearchParams(window.location.search).get('enquire');
+  return q && /^[A-Za-z0-9_-]{16,60}$/.test(q) ? q : null;
+};
+
 const App: React.FC = () => {
+  const enquire = enquireCode();
+  if (enquire) {
+    return (
+      <Suspense fallback={<LoadingState label="Opening…" className="min-h-screen" />}>
+        <PublicEnquiryForm code={enquire} />
+      </Suspense>
+    );
+  }
   const token = applyToken();
   if (token) {
     return (

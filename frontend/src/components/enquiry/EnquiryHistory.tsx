@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, MessageCircle, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Ban, DoorOpen, MessageCircle, Pencil, PencilLine, Phone, Printer, RotateCcw } from 'lucide-react';
 import { ActionBar, Badge, Button, ErrorState, LoadingState, confirmDialog, notify } from '../ui';
 import {
-  APPLICATION_STATUS_LABEL, HistoryItem, SLOT_LABEL, STATUS_LABEL, dayName, errorText, followupApi, niceDate,
-  statusTone, studentTypeLabel,
+  APPLICATION_STATUS_LABEL, HistoryItem, SLOT_LABEL, STATUS_LABEL, counsellingApi, dayName, errorText, followupApi, niceDate,
+  rupees, statusTone, studentTypeLabel,
 } from './enquiryApi';
 import CallUpdateSheet from './CallUpdateSheet';
 import SendFormSheet from './SendFormSheet';
@@ -18,7 +18,15 @@ type HistoryData = Awaited<ReturnType<typeof followupApi.history>> & {
   };
   can_edit?: boolean;
   can_cancel?: boolean;
-  application: { status: 'SENT' | 'SUBMITTED' | 'ADMITTED' | 'CANCELLED'; expires_at: string } | null;
+  application: { status: 'SENT' | 'SUBMITTED' | 'ADMITTED' | 'CANCELLED'; expires_at: string; channel?: 'ONLINE' | 'PAPER' } | null;
+  counselling?: {
+    counsellor: string | null; source: 'RECEPTION' | 'QR' | 'PHONE'; relation: string | null;
+    extra: { dob?: string; previous_school?: string; heard_from?: string; email?: string; address?: string; custom?: Record<string, string> };
+    form_no: string | null; form_expected_date: string | null;
+    fee: { amount: number; status: 'HELD' | 'RECEIPTED' | 'RETURNED'; receipt_no: string | null; collected_by: string | null } | null;
+    open_visit: { id: number; status: string; counsellor: string | null } | null;
+  };
+  can_visit?: boolean;
   events: { kind: string; at: string | null; by: string | null; text: string }[];
 };
 
@@ -29,7 +37,7 @@ type TimelineItem =
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const DOT: Record<string, string> = {
   created: 'bg-slate-400', printed: 'bg-slate-400', form_sent: 'bg-emerald-500', form_opened: 'bg-emerald-300',
-  form_received: 'bg-emerald-600', admitted: 'bg-emerald-700',
+  form_received: 'bg-emerald-600', admitted: 'bg-emerald-700', visit: 'bg-indigo-500', fee: 'bg-amber-500',
   edited: 'bg-amber-500', cancelled: 'bg-red-500', restored: 'bg-brand-500',
 };
 
@@ -90,7 +98,13 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
     ...(data.events || []).filter(ev => ev.at).map(ev => ({ type: 'event' as const, at: ev.at as string, kind: ev.kind, text: ev.text, by: ev.by })),
   ].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 
-  const canSendForm = e.status === 'JOINED' && data.application?.status !== 'ADMITTED';
+  const canSendForm = (e.status === 'JOINED' || e.status === 'FORM_TAKEN') && data.application?.status !== 'ADMITTED'
+    && data.application?.status !== 'SUBMITTED';
+  const c = data.counselling;
+  const cameAgain = async () => {
+    try { notify.success((await counsellingApi.cameAgain(enquiryId)).message); load(); } catch (err) { notify.error(errorText(err)); }
+  };
+  const relationText = c?.relation ? c.relation[0] + c.relation.slice(1).toLowerCase() : null;
 
   return (
     <div className="space-y-4">
@@ -120,7 +134,22 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
           <Info label="Taken by" value={d.taken_by} />
           <Info label="Calls made" value={e.call_count} />
           <Info label="Paper" value={d.printed_at ? `Printed ${niceDate(d.printed_at)}` : 'Not printed yet'} />
+          {c && <Info label="Came by" value={c.source === 'QR' ? 'QR at reception' : c.source === 'PHONE' ? 'Phone' : 'Reception'} />}
+          {c?.counsellor && <Info label="Counsellor (credit)" value={c.counsellor} />}
+          {relationText && <Info label="Parent is" value={relationText} />}
+          {c?.form_no && <Info label="Application form" value={`No. ${c.form_no}${c.form_expected_date && e.status === 'FORM_TAKEN' ? ` · back by ${niceDate(c.form_expected_date)}` : ''}`} />}
+          {c?.fee && <Info label="Application fee" value={`${rupees(c.fee.amount)} · ${c.fee.status === 'RECEIPTED' ? `receipt ${c.fee.receipt_no}` : c.fee.status === 'RETURNED' ? 'returned' : `with ${c.fee.collected_by || 'counsellor'}, receipt at admission`}`} />}
+          {c?.extra?.dob && <Info label="Date of birth" value={niceDate(c.extra.dob)} />}
+          {c?.extra?.previous_school && <Info label="Previous school" value={c.extra.previous_school} />}
+          {c?.extra?.heard_from && <Info label="Heard about us" value={c.extra.heard_from} />}
+          {c?.extra?.address && <Info label="Area" value={c.extra.address} />}
+          {c?.extra?.email && <Info label="Email" value={c.extra.email} />}
         </dl>
+        {c?.open_visit && (
+          <p className="mt-3 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-800">
+            At school now: {c.open_visit.status === 'WAITING' ? 'waiting for a counsellor' : `with ${c.open_visit.counsellor}`}.
+          </p>
+        )}
       </section>
 
       {/* History */}
@@ -157,6 +186,7 @@ const EnquiryHistory: React.FC<{ enquiryId: number; branchId: number; onPrint?: 
         {data.can_edit && <Button variant="secondary" icon={<Pencil className="w-4 h-4" />} onClick={() => setEditing(true)}>Edit</Button>}
         {data.can_reopen && <Button variant="secondary" icon={<RotateCcw className="w-4 h-4" />} onClick={reopen}>{cancelled ? 'Restore' : 'Reopen'}</Button>}
         {canSendForm && <Button icon={<MessageCircle className="w-4 h-4" />} onClick={() => setSendingForm(true)}>Send admission form</Button>}
+        {data.can_visit && !c?.open_visit && <Button variant="secondary" icon={<DoorOpen className="w-4 h-4" />} onClick={cameAgain}>Parent came again</Button>}
         {data.can_call && <Button icon={<PencilLine className="w-4 h-4" />} onClick={() => setUpdating(true)}>Update call</Button>}
       </ActionBar>
 
