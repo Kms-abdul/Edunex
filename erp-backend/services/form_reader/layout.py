@@ -12,12 +12,12 @@ BOX_W, BOX_H = 6.0, 7.5
 BUBBLE = 4.2
 CHOICE_STEP = 18.0
 MARK = 7.0
-ROW_H = 13.5
+ROW_H_MIN, ROW_H_MAX = 13.5, 17.0   # rows spread out to fill the A4 page (bigger boxes when there is room)
 TOP = 62.0
 LAST_ROW_Y = 250.0
 HALF_X = PAGE_W / 2 + 2
 QR = {"x": PAGE_W - MARGIN - 25.0, "y": 19.0, "size": 25.0}
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 
 # Corner squares (top-left of each), in order TL, TR, BL, BR
 MARKS = [(MARGIN - 4, 8.0), (PAGE_W - MARGIN + 4 - MARK, 8.0),
@@ -61,7 +61,7 @@ def _specs(custom_fields):
     return specs
 
 
-def _place(spec, x, y):
+def _place(spec, x, y, box_h=BOX_H):
     f = {k: v for k, v in spec.items() if k != "half"}
     f["x"], f["y"] = round(x, 2), round(y, 2)
     if spec["kind"] == "choice":
@@ -72,28 +72,46 @@ def _place(spec, x, y):
     boxes, bx = [], x
     for gi, n in enumerate(groups):
         for _ in range(n):
-            boxes.append({"x": round(bx, 2), "y": round(y, 2), "w": BOX_W, "h": BOX_H})
+            boxes.append({"x": round(bx, 2), "y": round(y, 2), "w": BOX_W, "h": box_h})
             bx += BOX_W
         bx += 2.0  # small gap between groups (DOB, Aadhaar)
     f["boxes"] = boxes
     return f
 
 
+def _rows(specs):
+    """How many printed rows the fields need (two half-width fields share a row)."""
+    n, half_open = 0, False
+    for s in specs:
+        if s.get("half") and half_open:
+            half_open = False
+            continue
+        n += 1
+        half_open = bool(s.get("half"))
+    return n
+
+
 def build_layout(custom_fields=None):
-    """Returns {"fields": [...], "skipped": [labels that did not fit], page info}."""
+    """Returns {"fields": [...], "skipped": [labels that did not fit], page info}.
+    Rows are spread over the page so the A4 sheet is used fully; with many questions they get closer."""
+    specs = _specs(custom_fields)
+    # the last row must still start by LAST_ROW_Y
+    fit = (LAST_ROW_Y - 4.5 - TOP) / max(1, _rows(specs) - 1)
+    row_h = round(max(ROW_H_MIN, min(ROW_H_MAX, fit)) - 0.01, 2)
+    box_h = round(min(9.0, BOX_H + (row_h - ROW_H_MIN) * 0.5), 2)
     out, skipped = [], []
     y = TOP
     left_half_open = False
-    for s in _specs(custom_fields):
+    for s in specs:
         if s.get("half") and left_half_open:
-            out.append(_place(s, HALF_X, y - ROW_H + 4.5))
+            out.append(_place(s, HALF_X, y - row_h + 4.5, box_h))
             left_half_open = False
             continue
         if y + 4.5 > LAST_ROW_Y:
             skipped.append(s["label"])
             continue
-        out.append(_place(s, MARGIN, y + 4.5))
-        y += ROW_H
+        out.append(_place(s, MARGIN, y + 4.5, box_h))
+        y += row_h
         left_half_open = bool(s.get("half"))
     return {"version": LAYOUT_VERSION, "page": {"w": PAGE_W, "h": PAGE_H, "margin": MARGIN},
             "marks": [{"x": x, "y": yy, "size": MARK} for x, yy in MARKS], "qr": QR,

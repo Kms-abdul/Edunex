@@ -133,10 +133,7 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number }> =
             </select>
           </Field>
         </div>
-        <label className="flex items-center gap-3">
-          <input type="checkbox" className="h-5 w-5" disabled={ro} checked={s.form_no_required} onChange={e => set('form_no_required', e.target.checked)} />
-          <span className="text-sm text-slate-800">Application form number must be typed</span>
-        </label>
+        <p className="text-sm text-slate-600">Application form numbers are given by the ERP (for example AF-2026-0001), one series per branch and year.</p>
         <label className="flex items-center gap-3">
           <input type="checkbox" className="h-5 w-5" disabled={ro} checked={s.print_slip_at_enquiry} onChange={e => set('print_slip_at_enquiry', e.target.checked)} />
           <span className="text-sm text-slate-800">Print the fee slip when the enquiry is saved (off = give it after joining)</span>

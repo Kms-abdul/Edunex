@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import Sheet from '../cash/Sheet';
 import { Button, notify } from '../ui';
-import { CallSlot, CounsellorMe, SLOT_LABEL, VisitOutcome, VisitRow, addDays, dayName, errorField, errorText, counsellingApi, rupees } from './enquiryApi';
+import { CallSlot, CounsellorMe, SLOT_LABEL, VisitOutcome, VisitRow, addDays, dayName, errorText, counsellingApi, rupees } from './enquiryApi';
 
 const Chip: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode }> = ({ active, onClick, children }) => (
   <button type="button" onClick={onClick} aria-pressed={active}
@@ -32,7 +32,6 @@ const CounsellingFinishSheet: React.FC<{
   ];
 
   const [outcome, setOutcome] = useState<VisitOutcome | null>(null);
-  const [formNo, setFormNo] = useState(visit.form_no || '');
   const [fee, setFee] = useState(me.settings.application_fee ? String(me.settings.application_fee) : '');
   const [mode, setMode] = useState<(typeof MODES)[number]>('Cash');
   const [ref, setRef] = useState('');
@@ -49,7 +48,6 @@ const CounsellingFinishSheet: React.FC<{
 
   const save = async () => {
     if (!outcome || saving) return;
-    if (givesForm && me.settings.form_no_required && !formNo.trim()) { setError('Please type the application form number.'); return; }
     if (askFee && !(Number(fee) > 0)) { setError('Please type the application fee received.'); return; }
     if (askFee && mode !== 'Cash' && !ref.trim()) { setError('Please type the reference number.'); return; }
     if (outcome === 'DECLINED' && !reason) { setError('Please choose the reason.'); return; }
@@ -57,7 +55,7 @@ const CounsellingFinishSheet: React.FC<{
     setSaving(true); setError(null);
     try {
       const res = await counsellingApi.finish(visit.id, {
-        outcome, form_no: formNo.trim() || undefined,
+        outcome,
         fee_amount: askFee ? fee : undefined, payment_mode: askFee ? mode : undefined, transaction_ref: askFee ? ref.trim() || undefined : undefined,
         expected_date: outcome === 'FORM_TAKEN' ? expected : undefined,
         next_call_date: outcome === 'FOLLOW_UP' ? nextDate : undefined, next_call_slot: outcome === 'FOLLOW_UP' ? slot || undefined : undefined,
@@ -67,7 +65,6 @@ const CounsellingFinishSheet: React.FC<{
       onSaved();
     } catch (err) {
       setError(errorText(err));
-      if (errorField(err) === 'form_no') setFormNo(f => f);
     } finally { setSaving(false); }
   };
 
@@ -96,13 +93,9 @@ const CounsellingFinishSheet: React.FC<{
       ) : (
         <div className="space-y-4">
           {givesForm && (
-            <section>
-              <label htmlFor="fin-form" className="mb-1.5 block text-sm font-medium text-slate-800">
-                Application form number {me.settings.form_no_required ? <span className="text-red-600">*</span> : <span className="font-normal text-slate-500">(optional)</span>}
-              </label>
-              <input id="fin-form" className="input" maxLength={30} value={formNo} onChange={e => setFormNo(e.target.value)}
-                placeholder="Printed on the form" readOnly={outcome === 'FORM_SUBMITTED' && !!visit.form_no} />
-            </section>
+            <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              Application form number: <b>{visit.form_no || 'given automatically when you save'}</b>
+            </p>
           )}
           {askFee && (
             <section className="rounded-lg border border-slate-200 p-3 space-y-3">

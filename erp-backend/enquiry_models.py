@@ -139,6 +139,8 @@ class EnquirySequence(db.Model, AuditMixin):
     branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False)
     academic_year = db.Column(db.String(20), nullable=False)
     last_no = db.Column(db.Integer, nullable=False, default=0)
+    # Application form numbers (AF-2026-0001), given by the ERP, same branch + year counter row
+    last_form_no = db.Column(db.Integer, nullable=False, default=0, server_default="0")
 
     __table_args__ = (
         db.UniqueConstraint("branch_id", "academic_year", name="uq_enquiry_seq_branch_year"),

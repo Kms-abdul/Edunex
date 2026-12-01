@@ -129,18 +129,19 @@ def test_one_parent_at_a_time_and_fair_turns(cenv):
 def test_form_given_needs_number_and_fee_then_fee_is_held(cenv):
     vid = cenv["p1_visit"]
     assert cenv["c"].post(f"/api/enquiry/visits/{vid}/start", headers=cenv["h"]("c1")).status_code == 200
-    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN").status_code == 400                       # form number
-    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN", form_no="F-101", fee_amount=0).status_code == 400
-    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN", form_no="F-101", fee_amount=500,
+    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN").status_code == 400                       # fee not typed
+    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN", fee_amount=0).status_code == 400
+    assert _finish(cenv, "c1", vid, outcome="FORM_TAKEN", fee_amount=500,
                    payment_mode="UPI").status_code == 400                                          # UPI needs ref
-    r = _finish(cenv, "c1", vid, outcome="FORM_TAKEN", form_no="F-101", fee_amount=500, payment_mode="Cash",
+    r = _finish(cenv, "c1", vid, outcome="FORM_TAKEN", fee_amount=500, payment_mode="Cash",
                 expected_date=(TODAY + dt.timedelta(days=3)).isoformat())
     assert r.status_code == 200, r.get_json()
     assert r.get_json()["enquiry_status"] == "FORM_TAKEN"
     me = _me(cenv, "c1")
     assert me["queue"] == [] and me["fees_held"] == {"count": 1, "amount": 500.0} and me["done_today"] == 1
     e = cenv["c"].get(f"/api/enquiry/{cenv['p1_enquiry']}", headers=cenv["h"]("su")).get_json()["enquiry"]
-    assert e["form_no"] == "F-101" and e["source"] == "QR" and e["relation"] == "FATHER"
+    # The ERP gives the form number
+    assert e["form_no"] == "AF-2027-0001" and e["source"] == "QR" and e["relation"] == "FATHER"
     # Form not back yet -> it is still worked on in Calls (call the day after the expected date)
     calls = cenv["c"].get("/api/enquiry/calls", query_string={"branch_id": cenv["ids"]["A"], "bucket": "upcoming"},
                           headers=cenv["h"]("su")).get_json()
@@ -169,7 +170,7 @@ def test_returning_parent_goes_to_any_counsellor_and_first_keeps_credit(cenv):
     assert d["visit"]["counsellor"] == "c2"
     me2 = _me(cenv, "c2")
     q = me2["queue"][0]
-    assert q["enquiry_id"] == cenv["p1_enquiry"] and q["owner"] == "c1" and q["form_no"] == "F-101"
+    assert q["enquiry_id"] == cenv["p1_enquiry"] and q["owner"] == "c1" and q["form_no"] == "AF-2027-0001"
     assert q["fee"]["status"] == "HELD"
     # Brought the filled form: no second fee needed; a paper form waits in Admission forms
     r = _finish(cenv, "c2", q["id"], outcome="FORM_SUBMITTED")
@@ -232,14 +233,17 @@ def test_declined_parent_comes_back_for_a_form(cenv):
     r = cenv["c"].post(f"/api/enquiry/{eid}/visit", headers=cenv["h"]("clerk"))
     assert r.status_code == 201 and r.get_json()["visit"]["purpose"] == "REVISIT"
     vid = r.get_json()["visit"]["id"]
-    r = _finish(cenv, "c2", vid, outcome="FORM_FILLED", form_no="F-102", fee_amount=500, payment_mode="Cash")
+    r = _finish(cenv, "c2", vid, outcome="FORM_FILLED", fee_amount=500, payment_mode="Cash")
     assert r.status_code == 200 and r.get_json()["enquiry_status"] == "FORM_TAKEN"
     assert _finish(cenv, "c2", vid, outcome="FOLLOW_UP").status_code == 409                  # already finished
-    # The same form number cannot be given twice
+    assert cenv["c"].get(f"/api/enquiry/{eid}", headers=cenv["h"]("su")).get_json()["enquiry"]["form_no"] == "AF-2027-0002"
+    # Every form gets its own next number
     _state(cenv, "c1", "AVAILABLE")
     _qr(cenv, name="Deepa Iyer", mobile="9848044444")
-    v = _me(cenv, "c1")["queue"][0]["id"]
-    assert _finish(cenv, "c1", v, outcome="FORM_FILLED", form_no="F-102", fee_amount=500).status_code == 400
+    q = _me(cenv, "c1")["queue"][0]
+    assert _finish(cenv, "c1", q["id"], outcome="FORM_FILLED", fee_amount=500).status_code == 200
+    deepa = cenv["c"].get(f"/api/enquiry/{q['enquiry_id']}", headers=cenv["h"]("su")).get_json()["enquiry"]
+    assert deepa["form_no"] == "AF-2027-0003"
 
 
 def test_reception_enquiry_goes_to_counsellor_and_long_wait_alert(cenv):

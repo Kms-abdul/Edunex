@@ -674,6 +674,33 @@ def make_enquiry(branch, year, *, student_name, guardian_name, class_name, conta
     return enquiry
 
 
+def _locked_sequence(branch, year):
+    seq = (EnquirySequence.query.filter_by(branch_id=branch.id, academic_year=year).with_for_update().first())
+    if not seq:
+        seq = EnquirySequence(branch_id=branch.id, academic_year=year, last_no=0, last_form_no=0)
+        db.session.add(seq)
+        try:
+            db.session.flush()
+        except IntegrityError:
+            db.session.rollback()
+            seq = (EnquirySequence.query.filter_by(branch_id=branch.id, academic_year=year).with_for_update().first())
+    return seq
+
+
+def ensure_form_no(e):
+    """The enquiry's application form number, given once by the ERP (AF-<year>-0001 per branch + year).
+    Printing again or giving the form again keeps the same number. Caller commits."""
+    if e.form_no:
+        return e.form_no
+    branch = e.branch or db.session.get(Branch, e.branch_id)
+    seq = _locked_sequence(branch, e.academic_year)
+    seq.last_form_no = (seq.last_form_no or 0) + 1
+    year = e.academic_year
+    prefix = year[:4] if year[:4].isdigit() else re.sub(r"\W", "", year)[:6]
+    e.form_no = f"AF-{prefix}-{seq.last_form_no:04d}"
+    return e.form_no
+
+
 @bp.route("/api/enquiry", methods=["POST"])
 @token_required
 def create_enquiry(current_user):

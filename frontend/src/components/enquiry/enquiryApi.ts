@@ -328,7 +328,7 @@ export interface FormConfig {
   custom_fields: CustomField[];
 }
 export interface EnquirySettingsData {
-  counselling_on: boolean; application_fee: number; application_fee_type: string; form_no_required: boolean;
+  counselling_on: boolean; application_fee: number; application_fee_type: string;
   form_return_days: number; wait_alert_minutes: number; max_parents_per_counsellor: number; print_slip_at_enquiry: boolean;
   fields: Record<OptionalField, FieldState>; heard_from_options: string[]; custom_fields: CustomField[];
 }
@@ -361,7 +361,7 @@ export const OUTCOME_TEXT: Record<VisitOutcome, string> = {
 export interface CounsellorMe {
   state: 'AVAILABLE' | 'AWAY'; desk: string; can_take: boolean; queue: VisitRow[]; done_today: number;
   waiting_in_branch: number; fees_held: { count: number; amount: number };
-  settings: { application_fee: number; form_return_days: number; form_no_required: boolean };
+  settings: { application_fee: number; form_return_days: number };
   today: string; reject_reasons: string[]; call_results: string[];
 }
 export interface BoardData {

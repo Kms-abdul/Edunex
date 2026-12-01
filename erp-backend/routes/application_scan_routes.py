@@ -55,6 +55,8 @@ def make_paper(current_user, enquiry_id):
     resolve_branch(current_user, e.branch_id)
     if e.status in ("CANCELLED", "ADMITTED"):
         raise UserError("This enquiry is cancelled or already admitted.", status=409)
+    from routes.enquiry_routes import ensure_form_no
+    ensure_form_no(e)  # printed on the paper; printing again keeps the same number
     layout = build_layout(get_settings(e.school_id)["custom_fields"])
     p = ApplicationFormPrint(school_id=e.school_id, branch_id=e.branch_id, enquiry_id=e.id, layout=layout,
                              printed_at=_now(), created_by=current_user.user_id)

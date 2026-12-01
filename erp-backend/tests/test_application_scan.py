@@ -75,6 +75,10 @@ def paper(env):
     assert r.status_code == 201, r.get_json()
     d = r.get_json()
     assert d["qr_text"] == f"EDX-APP:{d['print_id']}" and d["layout"]["fields"][0]["key"] == "first_name"
+    # The ERP gives the form number when it is first printed; printing again keeps it
+    assert d["info"]["form_no"].startswith("AF-2027-")
+    again = env["c"].post(f"/api/enquiry/{eid}/form-paper", headers=env["h"]("su")).get_json()
+    assert again["info"]["form_no"] == d["info"]["form_no"] and again["print_id"] != d["print_id"]
     return {"eid": eid, **d}
 
 

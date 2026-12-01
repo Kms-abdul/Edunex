@@ -67,7 +67,6 @@ DEFAULT_SETTINGS = {
     "counselling_on": True,          # new enquiries are given to a counsellor
     "application_fee": 0,            # 0 = no application fee
     "application_fee_type": "",      # fee type used for the receipt (set up in Fees)
-    "form_no_required": True,
     "form_return_days": 7,           # default "will bring the form back by"
     "wait_alert_minutes": 15,        # waiting longer than this shows as an alert
     "max_parents_per_counsellor": 1,  # parents given to one counsellor at the same time
@@ -126,7 +125,6 @@ def _clean_settings(data, school_id):
     s = get_settings(school_id)
     s["counselling_on"] = bool(data.get("counselling_on", s["counselling_on"]))
     s["print_slip_at_enquiry"] = bool(data.get("print_slip_at_enquiry", s["print_slip_at_enquiry"]))
-    s["form_no_required"] = bool(data.get("form_no_required", s["form_no_required"]))
     try:
         fee = Decimal(str(data.get("application_fee", s["application_fee"]) or 0))
     except InvalidOperation:
@@ -580,8 +578,7 @@ def counsellor_me(current_user):
         "queue": [{**visit_dict(v, names, counsellors), "fee": _fee_dict(fees.get(v.enquiry_id))} for v in queue],
         "done_today": done_today, "waiting_in_branch": waiting,
         "fees_held": {"count": int(held[0] or 0), "amount": float(held[1] or 0)},
-        "settings": {"application_fee": s["application_fee"], "form_return_days": s["form_return_days"],
-                     "form_no_required": s["form_no_required"]},
+        "settings": {"application_fee": s["application_fee"], "form_return_days": s["form_return_days"]},
         "today": local_today().isoformat(),
         "reject_reasons": option_labels(branch.school_id, "REJECT_REASON") + [OTHER_REASON],
         "call_results": option_labels(branch.school_id, "CALL_RESULT"),
@@ -647,10 +644,12 @@ def start_counselling(current_user, visit_id):
 def _clean_fee(data, settings, required):
     """Application fee given by the parent now. Returns dict or None."""
     raw = data.get("fee_amount")
-    if raw in (None, "") and not required:
+    if raw in (None, ""):
+        if required:  # money: never assumed, the counsellor types what was received
+            raise UserError("Please type the application fee received.", field="fee_amount")
         return None
     try:
-        amount = Decimal(str(raw if raw not in (None, "") else settings["application_fee"]))
+        amount = Decimal(str(raw))
     except InvalidOperation:
         raise UserError("Please type the fee as a number.", field="fee_amount")
     if amount < 0 or amount > 100000:
@@ -713,14 +712,8 @@ def finish_counselling(current_user, visit_id):
     if outcome in ("FORM_TAKEN", "FORM_FILLED", "FORM_SUBMITTED"):
         if outcome == "FORM_SUBMITTED" and not (e.form_no or e.form_taken_at):
             raise UserError("No form was given to this parent yet. Choose 'Form given' instead.", status=409)
-        form_no = re.sub(r"\s+", "", str(data.get("form_no") or "")).strip()[:30] or e.form_no
-        if not form_no and s["form_no_required"]:
-            raise UserError("Please type the application form number.", field="form_no")
-        if form_no and form_no != e.form_no:
-            dup = Enquiry.query.filter(Enquiry.branch_id == e.branch_id, Enquiry.academic_year == e.academic_year,
-                                       Enquiry.form_no == form_no, Enquiry.id != e.id).first()
-            if dup:
-                raise UserError(f"Form number {form_no} is already given to enquiry {dup.enquiry_no}.", field="form_no")
+        from routes.enquiry_routes import ensure_form_no
+        form_no = ensure_form_no(e)  # given by the ERP; the same number if the form was printed before
         fee = _clean_fee(data, s, required=fee_due)
         if fee:
             if fee_row is None:
@@ -731,7 +724,6 @@ def finish_counselling(current_user, visit_id):
                 raise UserError("The application fee is already receipted.", status=409)
             fee_row.amount, fee_row.payment_mode, fee_row.transaction_ref = fee["amount"], fee["payment_mode"], fee["transaction_ref"]
             fee_row.collected_by, fee_row.collected_at, fee_row.status = current_user.user_id, now, "HELD"
-        e.form_no = form_no
         e.form_taken_at = e.form_taken_at or now
         e.status, e.next_call_slot = "FORM_TAKEN", None
         e.closed_at = e.close_reason = None
@@ -741,7 +733,7 @@ def finish_counselling(current_user, visit_id):
                 raise UserError("Please choose when the parent will bring the form (within 4 months).", field="expected_date")
             e.form_expected_date = expected
             e.next_follow_up_date = expected + timedelta(days=1)  # call if the form has not come back by then
-            message = f"Form {form_no or ''} given. We will remind you if it is not back by {expected.strftime('%d %b')}."
+            message = f"Form {form_no} given. We will remind you if it is not back by {expected.strftime('%d %b')}."
         else:
             _paper_application(e, current_user)
             e.form_expected_date, e.next_follow_up_date = None, None
