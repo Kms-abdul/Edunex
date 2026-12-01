@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, MessageCircle, UserPlus } from 'lucide-react';
+import { FileText, MessageCircle, ScanLine, UserPlus } from 'lucide-react';
 import type { Page } from '../../App';
 import { useAuth } from '../../contexts/AuthContext';
 import { Badge, Button, EmptyState, ErrorState, LoadingState, notify } from '../ui';
@@ -7,6 +7,7 @@ import {
   ADMISSION_PREFILL_KEY, APPLICATION_STATUS_LABEL, ApplicationRow, ApplicationStatus, applicationApi, errorText, niceDate,
 } from './enquiryApi';
 import SendFormSheet from './SendFormSheet';
+import ReadFormSheet from './ReadFormSheet';
 
 const TONE: Record<ApplicationStatus, 'warning' | 'brand' | 'success' | 'neutral'> = {
   SENT: 'warning', SUBMITTED: 'brand', ADMITTED: 'success', CANCELLED: 'neutral',
@@ -26,6 +27,7 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
   const [reload, setReload] = useState(0);
   const [resend, setResend] = useState<ApplicationRow | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
+  const [readingForm, setReadingForm] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -56,6 +58,17 @@ const ApplicationsList: React.FC<{ branchId: number; navigateTo?: (p: Page) => v
 
   return (
     <div className="space-y-4">
+      <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <p className="font-semibold text-slate-900">Filled paper form?</p>
+          <p className="text-sm text-slate-600">Take a photo of the box-style form: the details are read for you to check.</p>
+        </div>
+        <Button icon={<ScanLine className="w-4 h-4" />} onClick={() => setReadingForm(true)}>Read a filled form</Button>
+      </div>
+      {readingForm && (
+        <ReadFormSheet branchId={branchId} navigateTo={navigateTo} onClose={() => setReadingForm(false)}
+          onSaved={() => { setFilter('SUBMITTED'); setReload(n => n + 1); }} />
+      )}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Show">
         {FILTERS.map(f => {
           const n = f.id ? data?.counts?.[f.id] : undefined;

@@ -1,19 +1,18 @@
+import api from '../../api';
 import { notify } from '../ui';
-import { counsellingApi, enquiryApi, errorText } from './enquiryApi';
-import { printApplicationForm } from './printApplicationForm';
+import { errorText } from './enquiryApi';
+import { FormPaper, openPrintWindow, printApplicationForm } from './printApplicationForm';
 
-/** Loads the enquiry + the school's own questions, then prints the box-style application form. */
-export const printEnquiryApplicationForm = async (enquiryId: number, branchId: number) => {
+/** Makes a new printed paper on the server (its layout is kept for reading it back), then prints it. */
+export const printEnquiryApplicationForm = async (enquiryId: number, _branchId?: number) => {
+  const w = openPrintWindow();
+  if (!w) { notify.error('Allow pop-ups for this site to print the form.'); return; }
   try {
-    const [e, s] = await Promise.all([enquiryApi.get(enquiryId), counsellingApi.settings(branchId)]);
-    const h = e.print?.header;
-    const skipped = await printApplicationForm({
-      enquiryId: e.id, enquiryNo: e.enquiry_no, formNo: e.form_no,
-      studentName: e.student_name, className: e.class_name, academicYear: e.academic_year,
-      schoolName: h?.school_name || null, branchName: h?.branch_name || e.branch_name, logoUrl: h?.logo_url,
-    }, s.settings.custom_fields);
-    if (skipped.length) notify.warning(`Not enough room on the page for: ${skipped.join(', ')}.`);
-  } catch (err: any) {
-    notify.error(err?.message?.startsWith('Allow') ? err.message : errorText(err));
+    const paper = (await api.post<FormPaper>(`/enquiry/${enquiryId}/form-paper`)).data;
+    await printApplicationForm(paper, w);
+    if (paper.skipped.length) notify.warning(`Not enough room on the page for: ${paper.skipped.join(', ')}.`);
+  } catch (err) {
+    w.close();
+    notify.error(errorText(err));
   }
 };

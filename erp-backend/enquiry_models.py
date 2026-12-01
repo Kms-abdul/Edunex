@@ -370,3 +370,20 @@ class EnquiryBranchQR(db.Model, AuditMixin):
     branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, unique=True)
     token = db.Column(db.String(40), nullable=False, unique=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class ApplicationFormPrint(db.Model, AuditMixin):
+    """One printed box-style application form. Its layout is kept so the scanned paper is read exactly
+    where the boxes were printed. The QR on the paper holds 'EDX-APP:<id>'."""
+    __tablename__ = "application_form_prints"
+    __audit_module__ = "ADMISSION"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    school_id = db.Column(db.Integer, db.ForeignKey("schools.id", ondelete="SET NULL"), nullable=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="CASCADE"), nullable=False)
+    enquiry_id = db.Column(db.Integer, db.ForeignKey("enquiries.id", ondelete="CASCADE"), nullable=False, index=True)
+    layout = db.Column(db.JSON, nullable=False)
+    printed_at = db.Column(db.DateTime, nullable=False)
+    # Last time this paper was scanned (and by whom)
+    scanned_at = db.Column(db.DateTime, nullable=True)
+    scanned_by = db.Column(db.Integer, db.ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
