@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Printer } from 'lucide-react';
+import { FileText, Search, Printer } from 'lucide-react';
 import { Badge, Button, DataList, ErrorState, Field } from '../ui';
 import type { Column } from '../ui';
+import { printEnquiryApplicationForm } from './printApplicationFormFor';
 import { EnquiryOptions, EnquiryRow, EnquiryStatus, STATUS_LABEL, SLOT_LABEL, enquiryApi, errorText, niceDate, statusTone, dayName } from './enquiryApi';
 
 /** Every enquiry of a year, with its printed / not printed status and a Print button. */
@@ -17,6 +18,18 @@ const EnquiryList: React.FC<{ options: EnquiryOptions; branchId: number; onOpen:
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+
+  // Two prints: the fee slip (as before) and the box-style application form (can be printed again any time)
+  const PrintButtons = ({ r }: { r: EnquiryRow }) => (
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button size="sm" variant="secondary" icon={<Printer className="w-4 h-4" />}
+        onClick={e => { e.stopPropagation(); onOpen(r.id, true); }}>Print slip</Button>
+      {r.status !== 'CANCELLED' && r.status !== 'ADMITTED' && (
+        <Button size="sm" variant="secondary" icon={<FileText className="w-4 h-4" />}
+          onClick={e => { e.stopPropagation(); printEnquiryApplicationForm(r.id, branchId); }}>Application form</Button>
+      )}
+    </div>
+  );
 
   // Search while typing, without a request for every key
   useEffect(() => {
@@ -60,10 +73,7 @@ const EnquiryList: React.FC<{ options: EnquiryOptions; branchId: number; onOpen:
     },
     {
       key: 'print', header: '', align: 'right', hideOnMobile: true,
-      render: r => (
-        <Button size="sm" variant="secondary" icon={<Printer className="w-4 h-4" />}
-          onClick={e => { e.stopPropagation(); onOpen(r.id, true); }}>Print</Button>
-      ),
+      render: r => <PrintButtons r={r} />,
     },
   ];
 
@@ -105,9 +115,7 @@ const EnquiryList: React.FC<{ options: EnquiryOptions; branchId: number; onOpen:
             rowKey={r => r.id}
             loading={loading}
             onRowClick={r => onOpen(r.id)}
-            mobileActions={r => (
-              <Button size="sm" variant="secondary" icon={<Printer className="w-4 h-4" />} onClick={() => onOpen(r.id, true)}>Print</Button>
-            )}
+            mobileActions={r => <PrintButtons r={r} />}
             emptyTitle={query ? 'No enquiry found' : 'No enquiries yet'}
             emptyHint={query ? 'Try another name or number.' : 'Use "New enquiry" when a parent visits.'}
           />
