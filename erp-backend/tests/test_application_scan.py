@@ -198,3 +198,16 @@ def test_poster_has_school_even_if_branch_is_not_linked(env):
         with env["app"].app_context():
             db.session.get(Branch, env["ids"]["A"]).school_id = old
             db.session.commit()
+
+
+def test_huge_picture_is_refused_before_opening():
+    """A small file that claims a huge picture size must not make the server open it (memory)."""
+    from services.form_reader import reader
+    big = np.zeros((1, 9000), np.uint8)
+    png = bytearray(cv2.imencode(".png", big)[1].tobytes())
+    png[20:24] = (9000).to_bytes(4, "big")          # header now says 9000 x 9000 = 81 million pixels
+    assert reader._image_size(bytes(png)) == (9000, 9000)
+    with pytest.raises(reader.ReadError, match="too big"):
+        reader.load_gray(bytes(png))
+    jpg = cv2.imencode(".jpg", np.full((1200, 900), 255, np.uint8))[1].tobytes()
+    assert reader._image_size(jpg) == (900, 1200) and not reader._too_many_pixels(jpg)

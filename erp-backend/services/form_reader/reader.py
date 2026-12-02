@@ -18,6 +18,11 @@ import datetime as dt
 import io
 import os
 import re
+
+# Largest picture OpenCV may open (pixels). A small, specially made file can claim a huge size and make the
+# server use gigabytes of memory; phone photos are at most ~50 million pixels. Set before OpenCV opens any picture.
+MAX_PIXELS = 60_000_000
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_PIXELS))
 import threading
 
 import numpy as np
@@ -70,9 +75,43 @@ def _model():
 
 
 # --------------------------------------------------------------------------- picture -> straight page
+def _image_size(data: bytes):
+    """(width, height) from a PNG / JPEG / WebP header without opening the picture, or None if unknown."""
+    import struct
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7 or marker == 0xFF:
+                i += 1 if marker == 0xFF else 2
+                continue
+            seg = struct.unpack(">H", data[i + 2:i + 4])[0]
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                return w, h
+            i += 2 + seg
+        return None
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and data[12:16] == b"VP8X" and len(data) >= 30:
+        return 1 + int.from_bytes(data[24:27], "little"), 1 + int.from_bytes(data[27:30], "little")
+    return None
+
+
+def _too_many_pixels(data: bytes):
+    size = _image_size(data)
+    return bool(size) and size[0] * size[1] > MAX_PIXELS
+
+
+
 def load_gray(data: bytes):
     """Photo bytes -> grey picture. OpenCV also turns phone photos the right way up (their EXIF rotation)."""
     import cv2
+    if data and _too_many_pixels(data):
+        raise ReadError("This picture is too big. Please take a normal phone photo of the form.")
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) if data else None
     if img is None:
         raise ReadError("This file is not a photo. Please take a photo (JPG / PNG) of the form.")

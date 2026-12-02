@@ -43,6 +43,10 @@ const PublicEnquiryForm: React.FC<{ code: string }> = ({ code }) => {
   });
   const forget = () => { try { localStorage.removeItem(VISIT_KEY); } catch { /* ignore */ } };
   const [visit, setVisit] = useState<Visit | null>(null);
+  // The enquiry number comes only once (when the enquiry is made here); kept on this phone with the code
+  const [enquiryNo, setEnquiryNo] = useState<string | null>(() => {
+    try { return JSON.parse(localStorage.getItem(VISIT_KEY) || 'null')?.no || null; } catch { return null; }
+  });
   const [welcome, setWelcome] = useState<string | null>(null);
 
   useEffect(() => {
@@ -80,7 +84,11 @@ const PublicEnquiryForm: React.FC<{ code: string }> = ({ code }) => {
     try {
       const r = await http.post(`/public/enquire/${encodeURIComponent(code)}`, { ...form, ...extraPayload(extra), website: trap });
       setVisit(r.data.visit); setWelcome(r.data.message); setVisitCode(r.data.visit_code);
-      try { localStorage.setItem(VISIT_KEY, JSON.stringify({ code: r.data.visit_code, qr: code, day: new Date().toDateString() })); } catch { /* ignore */ }
+      setEnquiryNo(r.data.visit.enquiry_no || null);
+      try {
+        localStorage.setItem(VISIT_KEY, JSON.stringify({ code: r.data.visit_code, qr: code, day: new Date().toDateString(),
+          no: r.data.visit.enquiry_no || null }));
+      } catch { /* ignore */ }
       window.scrollTo({ top: 0 });
     } catch (err: any) {
       const field = err?.response?.data?.field;
@@ -121,8 +129,10 @@ const PublicEnquiryForm: React.FC<{ code: string }> = ({ code }) => {
           <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center" aria-live="polite">
             <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
             {welcome && <p className="mt-2 text-slate-700">{welcome}</p>}
-            <p className="mt-3 text-sm text-slate-500">Enquiry number</p>
-            <p className="text-3xl font-bold tracking-wide text-slate-900">{visit.enquiry_no}</p>
+            {enquiryNo && (<>
+              <p className="mt-3 text-sm text-slate-500">Enquiry number</p>
+              <p className="text-3xl font-bold tracking-wide text-slate-900">{enquiryNo}</p>
+            </>)}
           </div>
           <div className={`rounded-2xl border p-6 text-center ${withCounsellor ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200'}`}>
             {finished ? (
@@ -144,7 +154,7 @@ const PublicEnquiryForm: React.FC<{ code: string }> = ({ code }) => {
             )}
           </div>
           <button type="button" className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white font-medium text-slate-700"
-            onClick={() => { forget(); setVisitCode(null); setVisit(null); setWelcome(null);
+            onClick={() => { forget(); setVisitCode(null); setVisit(null); setWelcome(null); setEnquiryNo(null);
               setForm(f => ({ ...f, student_name: '', class_name: '' })); setExtra(EMPTY_EXTRA); }}>
             Fill for another child
           </button>

@@ -447,3 +447,25 @@ def test_dashboard_date_range(cenv):
     assert old["tiles"]["enquiries"] == 0
     assert dash(period="custom", **{"from": "2020-02-01", "to": "2020-01-01"}).status_code == 400   # From after To
     assert dash(period="custom", **{"from": "2020-02-01"}).status_code == 400                        # no To
+
+
+def test_returning_match_does_not_show_the_enquiry_number(cenv):
+    """Someone who knows a parent's mobile + child's name must not learn the enquiry number from the QR page."""
+    r = _qr(cenv, name="Privacy Kid", mobile="9848077711")
+    first = r.get_json()
+    assert first["visit"]["enquiry_no"] and first["visit"]["enquiry_no"] in first["message"]
+    r = _qr(cenv, name="Privacy Kid", mobile="9848077711")
+    d = r.get_json()
+    assert r.status_code == 201 and d["returning"]
+    assert d["visit"]["enquiry_no"] is None and first["visit"]["enquiry_no"] not in d["message"]
+    assert _visit_code(cenv, d["visit_code"])["visit"]["enquiry_no"] is None
+
+
+def test_form_status_needs_enquiry_permission(cenv):
+    c, h = cenv["c"], cenv["h"]
+    r = c.post("/api/enquiry", headers=h("su"), json={"branch_id": cenv["ids"]["A"], "academic_year": "2027-2028",
+               "student_name": "Status Kid", "guardian_name": "Status Parent", "class_name": "5", "contact": "9848077722",
+               "custom": {cenv["board_key"]: "CBSE"}, "send_to_counsellor": False})
+    eid = r.get_json()["enquiry"]["id"]
+    assert c.get(f"/api/enquiry/{eid}/form-status", headers=h("nobody")).status_code == 403
+    assert c.get(f"/api/enquiry/{eid}/form-status", headers=h("c1")).status_code == 200

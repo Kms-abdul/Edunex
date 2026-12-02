@@ -500,7 +500,9 @@ def _header(branch):
             "branch_name": branch.branch_name}
 
 
-def _public_visit(v):
+def _public_visit(v, show_no=False):
+    """show_no: the enquiry number is sent only in the answer to a NEW enquiry made on the QR page. A
+    "returning parent" is matched on mobile + child's name, which someone else may also know."""
     e = v.enquiry
     names = _user_names([v.counsellor_id])
     cs = CounsellorStatus.query.filter_by(user_id=v.counsellor_id, branch_id=v.branch_id).first() if v.counsellor_id else None
@@ -508,7 +510,7 @@ def _public_visit(v):
     if v.status == "WAITING":
         ahead = EnquiryVisit.query.filter(EnquiryVisit.branch_id == v.branch_id, EnquiryVisit.status == "WAITING",
                                           EnquiryVisit.arrived_at < v.arrived_at).count()
-    return {"status": v.status, "enquiry_no": e.enquiry_no if e else None,
+    return {"status": v.status, "enquiry_no": e.enquiry_no if (show_no and e) else None,
             "student_first_name": (e.student_name.split(" ")[0] if e else None),
             "counsellor": names.get(v.counsellor_id), "desk": cs.desk if cs else None, "ahead": ahead,
             "purpose": v.purpose}
@@ -553,9 +555,10 @@ def public_submit(token):
                          contact=contact, aadhaar=aadhaar, student_type="NEW", user_id=None, source="QR",
                          relation=relation, extra=extra)
     v, code = start_visit(e, branch, "QR")
-    return jsonify({**_header(branch), "returning": returning, "visit_code": code, "visit": _public_visit(v),
-                    "message": ("Welcome back! " if returning else "Thank you! ") +
-                               f"Your enquiry number is {e.enquiry_no}."}), 201
+    return jsonify({**_header(branch), "returning": returning, "visit_code": code,
+                    "visit": _public_visit(v, show_no=not returning),
+                    "message": ("Welcome back! Please wait, a counsellor will meet you." if returning
+                                else f"Thank you! Your enquiry number is {e.enquiry_no}.")}), 201
 
 
 @bp.route("/api/public/enquire/visit/<code>", methods=["GET"])
@@ -792,6 +795,9 @@ def apply_form_result(e, outcome, data, user, settings):
 @token_required
 def form_status(current_user, enquiry_id):
     """What the 'form taken / submitted' choice needs: is a fee to be collected, the form number."""
+    from routes.enquiry_routes import PERM_FOLLOWUP
+    if not any(has_permission(current_user, p, "read") for p in (PERM_ENQUIRY, PERM_FOLLOWUP, PERM_COUNSEL)):
+        return _forbidden()
     e = db.session.get(Enquiry, enquiry_id)
     if not e:
         raise UserError("This enquiry was not found.", status=404)
