@@ -65,8 +65,9 @@ export const applicationFormHtml = async (paper: FormPaper) => {
   .lbl b { color: #c00 } .lbl i { color: #666 }
   .opt { position: absolute; font-size: 9.5pt }
   .bub { position: absolute; border: 0.35mm solid #222; border-radius: 50% }
-  .hdr { position: absolute; left: ${logo ? P.margin + 20 : P.margin}mm; right: ${P.w - L.qr.x + 4}mm; top: 16mm }
-  .logo { position: absolute; left: ${P.margin}mm; top: 15mm; width: 17mm; height: 17mm; object-fit: contain }
+  .hdr { position: absolute; left: ${logo ? P.margin + 22 : P.margin}mm; right: ${P.w - L.qr.x + 4}mm; top: 16mm }
+  /* kept clear of the top-left corner square (it ends at 15 mm): touching it would stop the photo being read */
+  .logo { position: absolute; left: ${P.margin + 6}mm; top: 17mm; width: 15mm; height: 15mm; object-fit: contain }
   .hdr h1 { margin: 0; font-size: 16pt } .hdr h2 { margin: 1mm 0 0; font-size: 11pt; font-weight: normal }
   .meta { position: absolute; left: ${P.margin}mm; top: 34mm; width: ${L.qr.x - P.margin - 5}mm; font-size: 9.5pt;
           display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5mm 4mm; border: 0.3mm solid #999; padding: 2mm 3mm }

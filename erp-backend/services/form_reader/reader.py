@@ -23,6 +23,8 @@ import threading
 import numpy as np
 
 PX = 10  # pixels per mm on the straightened page
+# Distance between the corner-square centres on the printed page (mm): width 187, height 274
+PAGE_MARK_W, PAGE_MARK_H = 187.0, 274.0
 CLASSES = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ALLOWED = {"digits": list(range(10)), "letters": list(range(10, 36)), "mixed": list(range(36))}
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "form_reader.onnx")
@@ -99,29 +101,64 @@ def find_marks(gray):
     k = max(31, int(side * 0.09)) | 1          # bigger than a corner square
     flat = flatten_light(gray, k)
     _, ink = cv2.threshold(flat, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    n, labels, stats, cents = cv2.connectedComponentsWithStats(ink, 8)
-    cands = []
     lo, hi = side * 0.012, side * 0.08
-    for i in range(1, n):
-        x, y, bw, bh, area = stats[i]
-        if not (lo <= bw <= hi and lo <= bh <= hi) or not 0.7 <= bw / bh <= 1.4:
+    # A logo or a pen line touching a square makes it one blob: if so, try again after cutting thin joins
+    k = max(3, int(side * 0.006)) | 1
+    for attempt in (ink, cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))):
+        n, labels, stats, cents = cv2.connectedComponentsWithStats(attempt, 8)
+        cands = []
+        for i in range(1, n):
+            x, y, bw, bh, area = stats[i]
+            if not (lo <= bw <= hi and lo <= bh <= hi) or not 0.7 <= bw / bh <= 1.4:
+                continue
+            if area / float(bw * bh) < 0.88:        # solid square (QR finder patterns are hollow)
+                continue
+            cands.append((cents[i][0], cents[i][1], (bw + bh) / 2))
+        try:
+            return _best_four(cands, w, h, side)
+        except ReadError:
             continue
-        if area / float(bw * bh) < 0.88:        # solid square (QR finder patterns are hollow)
-            continue
-        cands.append((cents[i][0], cents[i][1], (bw + bh) / 2))
+    raise ReadError("Could not find the four black corner squares. Keep the whole page in the photo, "
+                    "on a plain surface, and try again.")
+
+
+def _best_four(cands, w, h, side):
     if len(cands) < 4:
-        raise ReadError("Could not find the four black corner squares. Keep the whole page in the photo, "
-                        "on a dark-free flat surface, and try again.")
+        raise ReadError("not enough squares")
+    # For each image corner the few nearest candidates; then the set of four that look most like the printed
+    # marks: the same size, and a rectangle with the page's shape (a logo or a stain near a corner loses)
+    import itertools
     corners = [(0, 0), (w, 0), (0, h), (w, h)]
-    picked = []
-    for cx, cy in corners:
-        best = min((c for c in cands if c not in picked), key=lambda c: (c[0] - cx) ** 2 + (c[1] - cy) ** 2)
-        picked.append(best)
-    sizes = [p[2] for p in picked]
-    med = float(np.median(sizes))
-    if any(s < med * 0.55 or s > med * 1.8 for s in sizes):
+    near = [sorted(cands, key=lambda c: (c[0] - cx) ** 2 + (c[1] - cy) ** 2)[:4] for cx, cy in corners]
+    want = (PAGE_MARK_W / PAGE_MARK_H, PAGE_MARK_H / PAGE_MARK_W)  # portrait or sideways photo
+    best, best_score = None, None
+    for combo in itertools.product(*near):
+        if len({id(c) for c in combo}) < 4:
+            continue
+        tl, tr, bl, br = combo
+        # each square must really be at its image corner (standard order: top-left has the smallest x + y,
+        # bottom-right the largest, top-right the smallest y - x, bottom-left the largest); the QR then
+        # tells which way up the paper is
+        sums = [c[0] + c[1] for c in combo]
+        diffs = [c[1] - c[0] for c in combo]
+        if not (int(np.argmin(sums)) == 0 and int(np.argmax(sums)) == 3
+                and int(np.argmin(diffs)) == 1 and int(np.argmax(diffs)) == 2):
+            continue
+        sizes = np.array([c[2] for c in combo])
+        size_err = float(sizes.std() / sizes.mean())
+        top, bottom = np.hypot(tr[0] - tl[0], tr[1] - tl[1]), np.hypot(br[0] - bl[0], br[1] - bl[1])
+        left, right = np.hypot(bl[0] - tl[0], bl[1] - tl[1]), np.hypot(br[0] - tr[0], br[1] - tr[1])
+        if min(top, bottom, left, right) < side * 0.3:
+            continue
+        ratio = ((top + bottom) / 2) / ((left + right) / 2)
+        shape_err = min(abs(np.log(ratio / r)) for r in want)
+        par_err = abs(np.log(top / bottom)) + abs(np.log(left / right))  # opposite sides about equal
+        score = size_err * 2 + shape_err + par_err * 0.5
+        if best_score is None or score < best_score:
+            best, best_score = combo, score
+    if best is None or best_score > 0.9:
         raise ReadError("The corner squares are not clear. Take the photo straight from above with the whole page in it.")
-    return np.array([[p[0], p[1]] for p in picked], dtype=np.float32)
+    return np.array([[p[0], p[1]] for p in best], dtype=np.float32)
 
 
 def straighten(gray, marks_px, layout, rotation):
@@ -209,22 +246,94 @@ def _best_shift(profile, positions, search, tol=1):
 SEARCH = 25  # px (2.5 mm): how far a field may be from where it should be after straightening
 
 
-def align_boxes(ink, field):
-    """Small shift (dx, dy) that puts the field's boxes on the printed box lines."""
+SEARCH_Y = 60  # px: vertical search around the expected place (rows are at least 135 px apart)
+
+
+def align_boxes(ink, field, pdx=0, pdy=0):
+    """Shift (dx, dy) that puts the field's boxes on the printed box lines. pdx/pdy: expected shift
+    (from the fields already found). Searched +-6 mm up/down and +-2.5 mm across around it, matching the
+    top / bottom lines AND the upright box lines together, so only the right row fits (not the row above)."""
     b0, b1 = field["boxes"][0], field["boxes"][-1]
-    x0, y0 = int(b0["x"] * PX), int(b0["y"] * PX)
-    x1, y1 = int((b1["x"] + b1["w"]) * PX), int((b0["y"] + b0["h"]) * PX)
-    S = SEARCH
-    reg = ink[max(0, y0 - S):y1 + S, max(0, x0 - S):x1 + S].astype(np.float32) / 255
-    ox, oy = x0 - max(0, x0 - S), y0 - max(0, y0 - S)
-    rows = reg.sum(axis=1)
-    dy = _best_shift(rows, [oy, oy + (y1 - y0)], S)
-    band = reg[max(0, oy + dy):oy + dy + (y1 - y0), :]
-    cols = band.sum(axis=0)
-    lines = sorted({int(b["x"] * PX) - x0 + ox for b in field["boxes"]} |
-                   {int((b["x"] + b["w"]) * PX) - x0 + ox for b in field["boxes"]})
-    dx = _best_shift(cols, lines, S)
-    return dx, dy
+    x0, y0 = int(b0["x"] * PX) + pdx, int(b0["y"] * PX) + pdy
+    x1, y1 = int((b1["x"] + b1["w"]) * PX) + pdx, int((b0["y"] + b0["h"]) * PX) + pdy
+    bh, bw = y1 - y0, x1 - x0
+    SX, SY = SEARCH, SEARCH_Y
+    ry0, rx0 = max(0, y0 - SY), max(0, x0 - SX)
+    reg = ink[ry0:y1 + SY + 3, rx0:x1 + SX + 3].astype(np.float32) / 255
+    if reg.size == 0:
+        return pdx, pdy
+    ox, oy = x0 - rx0, y0 - ry0
+    rows = reg[:, max(0, ox):ox + bw].sum(axis=1)
+    cs = np.vstack([np.zeros((1, reg.shape[1]), np.float32), np.cumsum(reg, axis=0)])
+    lines = np.array(sorted({int(b["x"] * PX) + pdx - rx0 for b in field["boxes"]} |
+                            {int((b["x"] + b["w"]) * PX) + pdx - rx0 for b in field["boxes"]}))
+    best, best_s = (0, 0), -1.0
+    for dy in range(-SY, SY + 1):
+        t, b = oy + dy, oy + dy + bh
+        if t - 2 < 0 or b + 3 > len(rows):
+            continue
+        hs = (rows[t - 2:t + 3].max() + rows[b - 2:b + 3].max()) / (2.0 * bw)
+        if hs < 0.15:
+            continue  # no box lines here at all
+        cols = cs[min(b, cs.shape[0] - 1)] - cs[max(t, 0)]
+        for dx in range(-SX, SX + 1, 1):
+            idx = lines + dx
+            if idx.min() - 1 < 0 or idx.max() + 2 > len(cols):
+                continue
+            vs = np.maximum(np.maximum(cols[idx - 1], cols[idx]), cols[idx + 1]).sum() / (len(lines) * bh)
+            sc = hs + vs
+            if sc > best_s:
+                best, best_s = (dx, dy), sc
+    return best[0] + pdx, best[1] + pdy
+
+
+LOCAL = 14  # px: each box is lined up again on its own printed lines (rows curve on bent paper)
+
+
+def _box_inside(flat, x0, y0, x1, y1):
+    """The inside of one box: found on its own four printed lines near (x0, y0, x1, y1), then the ink
+    decided against THIS box's paper colour (light / blue pens and shadows vary across the page).
+    Returns (grey inside, ink inside) or None if there is no box here."""
+    H, W = flat.shape
+    L = LOCAL
+    wy0, wy1, wx0, wx1 = max(0, y0 - L), min(H, y1 + L + 1), max(0, x0 - L), min(W, x1 + L + 1)
+    win = 255.0 - flat[wy0:wy1, wx0:wx1].astype(np.float32)  # darkness
+    if win.size == 0:
+        return None
+    bw, bh = x1 - x0, y1 - y0
+    cx0, cx1 = (x0 - wx0) + bw // 5, (x0 - wx0) + bw * 4 // 5     # middle part: the lines, not the writing
+    cy0, cy1 = (y0 - wy0) + bh // 5, (y0 - wy0) + bh * 4 // 5
+    rows = win[:, max(0, cx0):cx1].mean(axis=1)
+    cols = win[max(0, cy0):cy1, :].mean(axis=0)
+
+    def line(profile, at):
+        """Centre of the printed line near `at`, and how far it reaches (its half thickness, blur included)."""
+        lo, hi = max(0, at - L), min(len(profile), at + L + 1)
+        if hi <= lo:
+            return at, 4
+        c = lo + int(np.argmax(profile[lo:hi]))
+        base = float(np.median(profile))
+        half = base + (profile[c] - base) * 0.35
+        r = 1
+        while r < 10 and ((c - r >= 0 and profile[c - r] > half) or (c + r < len(profile) and profile[c + r] > half)):
+            r += 1
+        return c, r
+    (top, rt), (bottom, rb) = line(rows, y0 - wy0), line(rows, y1 - wy0)
+    (left, rl), (right, rr) = line(cols, x0 - wx0), line(cols, x1 - wx0)
+    if bottom - top < bh * 0.6 or right - left < bw * 0.6:  # lines not found: use the expected place
+        top, bottom, left, right = y0 - wy0, y1 - wy0, x0 - wx0, x1 - wx0
+        rt = rb = rl = rr = 4
+    gi = flat[wy0 + top + rt + 2:wy0 + bottom - rb - 1, wx0 + left + rl + 2:wx0 + right - rr - 1]
+    if gi.size == 0 or min(gi.shape) < 12:
+        return None
+    g = gi.astype(np.float32)
+    paper = float(np.percentile(g, 75))
+    darkest = float(np.percentile(g, 0.5))
+    if paper - darkest < 28:  # nothing darker than the paper: empty box
+        return gi, np.zeros_like(gi)
+    cut = paper - max(18.0, 0.42 * (paper - darkest))
+    ink = ((g < cut) * 255).astype(np.uint8)
+    return gi, ink
 
 
 def _clean_box(ink_box):
@@ -244,15 +353,27 @@ def _glyph(flat_box, ink_box):
     """EMNIST style: ink bright on black, centred in a square with a small border, 28 x 28."""
     import cv2
     ink_box = _clean_box(ink_box)
+    h, w = ink_box.shape
     n, labels, stats, _ = cv2.connectedComponentsWithStats(ink_box, 8)
     keep = np.zeros_like(ink_box)
     total = 0
     for i in range(1, n):
-        if stats[i][4] >= 12:
-            keep[labels == i] = 255
-            total += stats[i][4]
-    if total < 30:
+        x, y, bw, bh, area = stats[i]
+        if area < 15:
+            continue  # specks
+        # What is left of a box border: a thin line lying ALONG the edge it touches. (The upright stroke
+        # of a 1, I or L touches the top / bottom but crosses that edge, so it is kept.)
+        along_side = bw <= 8 and bh > 0.3 * h and (x <= 3 or x + bw >= w - 3)
+        along_top = bh <= 8 and bw > 0.3 * w and (y <= 3 or y + bh >= h - 3)
+        if along_side or along_top:
+            continue
+        keep[labels == i] = 255
+        total += area
+    if total < 45:
         return None  # empty box
+    ys0, xs0 = np.nonzero(keep)
+    if ys0.max() - ys0.min() < 8 and xs0.max() - xs0.min() < 8:
+        return None  # only a dot
     ys, xs = np.nonzero(keep)
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     soft = (255 - flat_box).astype(np.float32)
@@ -265,6 +386,12 @@ def _glyph(flat_box, ink_box):
     sq = np.zeros((side + 2 * pad, side + 2 * pad), np.float32)
     oy, ox = pad + (side - (y1 - y0)) // 2, pad + (side - (x1 - x0)) // 2
     sq[oy:oy + (y1 - y0), ox:ox + (x1 - x0)] = soft
+    # A thin ball pen: thicken the strokes to what the model learned from (about 1/9 of the letter)
+    stroke = 2.0 * float(cv2.distanceTransform((sq > 0).astype(np.uint8), cv2.DIST_L2, 3).max())
+    target = side / 9.0
+    if stroke < target:
+        k = max(1, int(round(target - stroke)))
+        sq = cv2.dilate(sq, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 2 + 1, k * 2 + 1)))
     sq = cv2.GaussianBlur(sq, (0, 0), max(0.5, sq.shape[0] / 28 * 0.6))
     g = cv2.resize(sq, (28, 28), interpolation=cv2.INTER_AREA)
     if g.max() > 0:
@@ -272,7 +399,7 @@ def _glyph(flat_box, ink_box):
     return g.astype(np.float32)
 
 
-INSET = 6  # px cut from each side of a box (the printed border)
+INSET = 8  # px cut from each side of a box (the printed border)
 
 
 def _softmax(z):
@@ -286,18 +413,30 @@ def read_page(page, layout, with_crops=True):
     import cv2
     flat, ink = _ink(page)
     glyphs, slots, results = [], [], []
+    found = []  # (y mm, dx, dy) of fields already lined up: nearby fields move alike on bent paper
+
+    def expect(y):
+        if not found:
+            return 0, 0
+        near = sorted(found, key=lambda t: abs(t[0] - y))[:2]
+        return int(np.mean([t[1] for t in near])), int(np.mean([t[2] for t in near]))
+
     for f in layout["fields"]:
         r = {"key": f["key"], "label": f["label"], "kind": f["kind"], "required": bool(f.get("required")),
              "custom": bool(f.get("custom")), "value": "", "doubtful": False, "reasons": []}
+        pdx, pdy = expect(f["y"])
         if f["kind"] == "choice":
-            r.update(_read_choice(ink, f))
+            r.update(_read_choice(ink, f, pdx, pdy))
+            r["_box"] = r.pop("_shift")
+            found.append((f["y"], *r["_box"]))
         else:
-            dx, dy = align_boxes(ink, f)
+            dx, dy = align_boxes(ink, f, pdx, pdy)
+            found.append((f["y"], dx, dy))
             r["chars"] = []
             for b in f["boxes"]:
-                x0, y0 = int(b["x"] * PX) + dx + INSET, int(b["y"] * PX) + dy + INSET
-                x1, y1 = int((b["x"] + b["w"]) * PX) + dx - INSET, int((b["y"] + b["h"]) * PX) + dy - INSET
-                g = _glyph(flat[y0:y1, x0:x1], ink[y0:y1, x0:x1])
+                box = _box_inside(flat, int(b["x"] * PX) + dx, int(b["y"] * PX) + dy,
+                                  int((b["x"] + b["w"]) * PX) + dx, int((b["y"] + b["h"]) * PX) + dy)
+                g = _glyph(*box) if box is not None else None
                 if g is None:
                     r["chars"].append(None)
                 else:
@@ -357,11 +496,11 @@ def _word_classes(slots, logits):
     return [o or ALLOWED["mixed"] for o in out]
 
 
-def _read_choice(ink, f):
+def _read_choice(ink, f, pdx=0, pdy=0):
     """Which circle is filled. Lines up on the printed circles first."""
     d = f["bubbles"][0]["d"] * PX
     rad = d / 2
-    centres = [((b["x"] * PX) + rad, (b["y"] * PX) + rad) for b in f["bubbles"]]
+    centres = [((b["x"] * PX) + rad + pdx, (b["y"] * PX) + rad + pdy) for b in f["bubbles"]]
     t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
     ys = np.concatenate([np.round(cy + rad * np.sin(t)).astype(int) for _, cy in centres])
     xs = np.concatenate([np.round(cx + rad * np.cos(t)).astype(int) for cx, _ in centres])
@@ -385,7 +524,8 @@ def _read_choice(ink, f):
     order = np.argsort(fills)[::-1]
     top = fills[order[0]]
     second = fills[order[1]] if len(fills) > 1 else 0.0
-    out = {"fills": [round(x, 3) for x in fills], "choices": [b["label"] for b in f["bubbles"]]}
+    out = {"fills": [round(x, 3) for x in fills], "choices": [b["label"] for b in f["bubbles"]],
+           "_shift": (dx + pdx, dy + pdy)}
     if top < 0.15:
         out["value"] = ""
         out["doubtful"] = bool(f.get("required"))
