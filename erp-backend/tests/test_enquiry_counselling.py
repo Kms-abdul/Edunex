@@ -469,3 +469,73 @@ def test_form_status_needs_enquiry_permission(cenv):
     eid = r.get_json()["enquiry"]["id"]
     assert c.get(f"/api/enquiry/{eid}/form-status", headers=h("nobody")).status_code == 403
     assert c.get(f"/api/enquiry/{eid}/form-status", headers=h("c1")).status_code == 200
+
+
+def _student(cenv, branch_key, aadhaar, adm):
+    from extensions import db
+    from models import Student
+    with cenv["app"].app_context():
+        st = Student(first_name="Raju", last_name="K", admission_no=adm, clazz="5", branch="Alpha",
+                     location="Hyderabad", academic_year="2027-2028", status="Active", phone="9848011111",
+                     school_id=1, branch_id=cenv["ids"][branch_key], Adharcardno=aadhaar)
+        for col in Student.__table__.columns:
+            attr = [k for k, v in Student.__mapper__.columns.items() if v is col][0]
+            if not (col.primary_key or col.nullable or col.default is not None or col.server_default is not None) \
+                    and getattr(st, attr) is None:
+                setattr(st, attr, "x")
+        db.session.add(st)
+        db.session.commit()
+        return st.student_id
+
+
+def test_admit_needs_same_branch_and_same_aadhaar(cenv):
+    """Two 'Raju's in one class: the admission form is linked only to the child with ITS Aadhaar, in its branch."""
+    from test_enquiry import aadhaar
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    r = c.post("/api/enquiry", headers=h("su"), json={"branch_id": A, "academic_year": "2027-2028",
+               "student_name": "Raju K", "guardian_name": "Ravi K", "class_name": "5", "contact": "9848066611",
+               "custom": {cenv["board_key"]: "CBSE"}, "send_to_counsellor": False})
+    eid = r.get_json()["enquiry"]["id"]
+    paper = c.post(f"/api/enquiry/{eid}/form-paper", headers=h("su")).get_json()
+    good_no = aadhaar("98480666111")
+    vals = {"first_name": "RAJU", "last_name": "KUMAR", "dob": "15082016", "gender": "Boy", "Adharcardno": good_no,
+            "Fatherfirstname": "RAVI K", "FatherPhone": "9848066611", "Motherfirstname": "LATHA", cenv["board_key"]: "CBSE"}
+    r = c.post("/api/enquiry/form-scan/save", json={"print_id": paper["print_id"], "values": vals}, headers=h("su"))
+    assert r.status_code == 200, r.get_json()
+    app_id = r.get_json()["application_id"]
+    admit = lambda sid: c.post(f"/api/enquiry/applications/{app_id}/admit", json={"student_id": sid}, headers=h("su"))
+
+    other_raju = _student(cenv, "A", aadhaar("98480666222"), "ADM-R1")   # same name, other child
+    r = admit(other_raju)
+    assert r.status_code == 409 and "does not match" in r.get_json()["error"]
+    r = admit(_student(cenv, "B", good_no, "ADM-R2"))                     # right Aadhaar, other branch
+    assert r.status_code == 409 and "branch" in r.get_json()["error"]
+    right = _student(cenv, "A", f"{good_no[:4]} {good_no[4:8]} {good_no[8:]}", "ADM-R3")
+    r = admit(right)
+    assert r.status_code == 200, r.get_json()
+    assert admit(other_raju).status_code == 409                           # form already used
+    # The same check runs before Add Student saves (application_id sent by the screen)
+    from routes.admission_application_routes import check_student_for_application
+    from routes.enquiry_routes import UserError
+    from enquiry_models import AdmissionApplication
+    import pytest as _pt
+    with cenv["app"].test_request_context():
+        a = AdmissionApplication.query.get(app_id)
+        a.status, a.student_id = "SUBMITTED", None
+        with _pt.raises(UserError, match="does not match"):
+            check_student_for_application(a, A, aadhaar("98480666222"))
+        check_student_for_application(a, A, good_no)
+
+
+def test_aadhaar_unique_within_a_branch(cenv):
+    from test_enquiry import aadhaar
+    from routes.student_routes import _aadhaar_problem
+    no = aadhaar("98480777333")
+    taken = _student(cenv, "A", f"{no[:4]}-{no[4:8]}-{no[8:]}", "ADM-U1")
+    with cenv["app"].app_context():
+        d, err = _aadhaar_problem(no, cenv["ids"]["A"])
+        assert d is None and "already used by Raju K" in err and "ADM-U1" in err and no[:8] not in err
+        assert _aadhaar_problem(no, cenv["ids"]["B"]) == (no, None)        # another branch: allowed
+        assert _aadhaar_problem(no, cenv["ids"]["A"], taken) == (no, None) # the same student (edit)
+        assert _aadhaar_problem("1234", cenv["ids"]["A"])[1].startswith("Aadhaar number must be")
+        assert _aadhaar_problem("", cenv["ids"]["A"]) == (None, None)

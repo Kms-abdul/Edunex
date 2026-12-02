@@ -911,7 +911,9 @@ const CreateStudent: React.FC<CreateStudentProps> = ({
         // Filled from an online admission form for another session (e.g. next year): save in THAT session,
         // not the one picked in the header.
         const formYear = prefillRef.current?.academic_year;
-        const res = await api.post(`/students`, payload, formYear ? { headers: { 'X-Academic-Year': formYear } } : undefined);
+        // From an admission form: the server checks it is the same child (branch + Aadhaar) before saving
+        const body = prefillRef.current ? { ...payload, application_id: prefillRef.current.application_id } : payload;
+        const res = await api.post(`/students`, body, formYear ? { headers: { 'X-Academic-Year': formYear } } : undefined);
         const studentId = res.data?.student_id;
 
         if (!studentId) {

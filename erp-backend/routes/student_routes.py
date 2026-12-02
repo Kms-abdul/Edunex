@@ -332,19 +332,11 @@ def update_student(current_user, student_id):
             return jsonify({"error": "Unauthorized"}), 403
 
         data = request.json or {}
-        # Aadhar number duplication check
-        aadhar = data.get("Adharcardno")
-        if aadhar:
-            # Remove spaces and hyphens from aadhar
-            aadhar = str(aadhar).strip().replace('-', '').replace(' ', '')
-            if aadhar:
-                #Validate Aadhar number format
-                if not aadhar.isdigit() or len(aadhar) !=12:
-                    return jsonify({"error":"Aadhar Number must be exactly 12 digits."}),400 
-                existing_student = Student.query.filter_by(Adharcardno=aadhar).first()
-                if existing_student and existing_student.student_id != student_id:
-                    return jsonify({"error": f"A student with Aadhar number {aadhar} already exists."}), 400
-            # update the data dict so the stripped version gets saved
+        # Aadhaar: 12 digits, not used by another student of the same branch
+        if "Adharcardno" in data and str(data.get("Adharcardno") or "").strip():
+            aadhar, aadhaar_err = _aadhaar_problem(data.get("Adharcardno"), student.branch_id, student_id)
+            if aadhaar_err:
+                return jsonify({"error": aadhaar_err, "field": "Adharcardno"}), 400
             data["Adharcardno"] = aadhar
 
         new_branch = data.get('branch')
@@ -566,6 +558,32 @@ def update_student(current_user, student_id):
         print(f"Error updating student: {e}")
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
+def _aadhaar_in_branch(branch_id, digits, exclude_student_id=None):
+    """Another student of this branch with the same Aadhaar (spaces / dashes ignored), or None.
+    Aadhaar must be unique within a branch (two 'Raju's in one class are told apart by it)."""
+    from sqlalchemy import func as _f
+    q = Student.query.filter(Student.branch_id == branch_id,
+                             _f.replace(_f.replace(Student.Adharcardno, " ", ""), "-", "") == digits)
+    if exclude_student_id:
+        q = q.filter(Student.student_id != exclude_student_id)
+    return q.first()
+
+
+def _aadhaar_problem(raw, branch_id, exclude_student_id=None):
+    """(clean digits or None, error message or None)."""
+    digits = str(raw or "").strip().replace("-", "").replace(" ", "")
+    if not digits:
+        return None, None
+    if not digits.isdigit() or len(digits) != 12:
+        return None, "Aadhaar number must be exactly 12 digits."
+    other = _aadhaar_in_branch(branch_id, digits, exclude_student_id) if branch_id else None
+    if other:
+        name = " ".join(x for x in (other.first_name, other.last_name) if x)
+        return None, (f"Aadhaar XXXX XXXX {digits[-4:]} is already used by {name or 'another student'}"
+                      f"{f' (admission no. {other.admission_no})' if other.admission_no else ''} in this branch.")
+    return digits, None
+
+
 @bp.route("/api/students", methods=["POST"])
 @token_required
 def create_student(current_user):
@@ -622,6 +640,27 @@ def create_student(current_user):
         if not allowed['is_unlimited']:
             if not b_obj or b_obj.branch_name not in allowed['names']:
                 return jsonify({"error": "Unauthorized to create student for branch: " + (b_obj.branch_name if b_obj else branch_name_code)}), 403
+
+        # Aadhaar: 12 digits, not used by another student of this branch
+        aadhaar, aadhaar_err = _aadhaar_problem(data.get("Adharcardno"), branch_id)
+        if aadhaar_err:
+            return jsonify({"error": aadhaar_err, "field": "Adharcardno"}), 400
+        data["Adharcardno"] = aadhaar
+        # Made from an admission form: must be the same child (branch + Aadhaar), checked BEFORE saving
+        if data.get("application_id"):
+            from enquiry_models import AdmissionApplication
+            from routes.admission_application_routes import check_student_for_application
+            from routes.enquiry_routes import UserError as _UE
+            app_row = db.session.get(AdmissionApplication, int(data["application_id"])) \
+                if str(data["application_id"]).isdigit() else None
+            if app_row is None:
+                return jsonify({"error": "The admission form was not found."}), 404
+            if not allowed['is_unlimited'] and app_row.branch_id not in (allowed.get('ids') or set()):
+                return jsonify({"error": "Unauthorized"}), 403
+            try:
+                check_student_for_application(app_row, branch_id, aadhaar)
+            except _UE as ex:
+                return jsonify({"error": ex.message, **ex.extra}), ex.status
 
         # 3. Generate Number (Thread-Safe)
         # Note: We must ensure this runs in the transaction. 

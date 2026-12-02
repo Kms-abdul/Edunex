@@ -224,6 +224,39 @@ def _aadhaar_doc_type():
     return t
 
 
+def aadhaar_digits(value):
+    return re.sub(r"\D", "", str(value or ""))
+
+
+def _masked(d):
+    return f"XXXX XXXX {d[-4:]}" if d else "none"
+
+
+def check_student_for_application(a, branch_id, student_aadhaar, student_id=None):
+    """The student made from an admission form must be the same child: same branch, same Aadhaar as on the
+    form (or the enquiry), and the form not already used for another student. Raises UserError."""
+    if a.status == "ADMITTED" and a.student_id and a.student_id != student_id:
+        raise UserError("This admission form is already used for another student.", status=409)
+    if int(branch_id or 0) != a.branch_id:
+        raise UserError("This student is not in the branch of the admission form.", status=409)
+    got = aadhaar_digits(student_aadhaar)
+    want = aadhaar_digits((a.data or {}).get("Adharcardno"))
+    if want:
+        if got != want:
+            raise UserError(f"The Aadhaar number does not match the admission form ({_masked(want)}). "
+                            "Please check it.", status=409, field="Adharcardno")
+    elif a.enquiry is not None and a.enquiry.aadhaar_hash:
+        from routes.enquiry_routes import aadhaar_fingerprint
+        if not got or aadhaar_fingerprint(got) != a.enquiry.aadhaar_hash:
+            raise UserError(f"The Aadhaar number does not match the enquiry ({_masked(a.enquiry.aadhaar_last4 or '')}). "
+                            "Please check it.", status=409, field="Adharcardno")
+    if student_id:
+        other = AdmissionApplication.query.filter(AdmissionApplication.student_id == student_id,
+                                                  AdmissionApplication.id != a.id).first()
+        if other:
+            raise UserError("This student is already linked to another admission form.", status=409)
+
+
 @bp.route("/api/enquiry/applications/<int:app_id>/admit", methods=["POST"])
 @token_required
 def admit_application(current_user, app_id):
@@ -235,8 +268,7 @@ def admit_application(current_user, app_id):
     student = db.session.get(Student, int(student_id)) if str(student_id or "").isdigit() else None
     if not student:
         raise UserError("The new student was not found.", status=404)
-    if a.status == "ADMITTED" and a.student_id != student.student_id:
-        raise UserError("This application is already linked to another student.", status=409)
+    check_student_for_application(a, student.branch_id, student.Adharcardno, student.student_id)
     a.status, a.student_id = "ADMITTED", student.student_id
     a.admitted_at, a.admitted_by = _now(), current_user.user_id
     if a.enquiry:
