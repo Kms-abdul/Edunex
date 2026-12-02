@@ -5,8 +5,10 @@ import { DashboardData, FeeRow, VisitRow, counsellingApi, errorText, followupApi
 
 const PERIODS = [
   { id: 'today', label: 'Today' }, { id: 'week', label: 'This week' },
-  { id: 'month', label: 'This month' }, { id: 'year', label: 'This year' },
+  { id: 'month', label: 'This month' }, { id: 'year', label: 'This year' }, { id: 'custom', label: 'Pick dates' },
 ];
+// Local date as YYYY-MM-DD (for the date boxes)
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const Tile: React.FC<{ label: string; value: React.ReactNode; hint?: string; tone?: string; onClick?: () => void }> = ({ label, value, hint, tone = 'text-slate-900', onClick }) => {
   const body = (
@@ -26,6 +28,9 @@ const Tile: React.FC<{ label: string; value: React.ReactNode; hint?: string; ton
 /** Enquiry numbers for the principal / admin. "To call" tiles always show the work waiting right now. */
 const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; onGoToVisitors?: () => void }> = ({ branchId, onGoToCalls, onGoToVisitors }) => {
   const [period, setPeriod] = useState('month');
+  const today = isoDay(new Date());
+  const [range, setRange] = useState({ from: isoDay(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), to: today });
+  const rangeOk = !!range.from && !!range.to && range.from <= range.to;
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -47,9 +52,12 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
   useEffect(() => {
     let live = true;
     setData(null); setError(null);
-    followupApi.dashboard(branchId, period).then(d => live && setData(d)).catch(err => live && setError(errorText(err)));
+    if (period === 'custom' && !rangeOk) return () => { live = false; };
+    followupApi.dashboard(branchId, period, period === 'custom' ? range : undefined)
+      .then(d => live && setData(d)).catch(err => live && setError(errorText(err)));
     return () => { live = false; };
-  }, [branchId, period, reload]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId, period, reload, period === 'custom' ? `${range.from}|${range.to}` : '']);
 
   const maxReason = Math.max(1, ...(data?.reasons.map(r => r.count) || [1]));
 
@@ -64,6 +72,19 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
           </button>
         ))}
       </div>
+      {period === 'custom' && (
+        <div className="grid grid-cols-2 gap-3 sm:flex sm:items-end" aria-label="Date range">
+          <label className="block text-sm text-slate-700">From
+            <input type="date" className="input mt-1 sm:w-44" value={range.from} max={range.to || today}
+              onChange={e => setRange(r => ({ ...r, from: e.target.value }))} />
+          </label>
+          <label className="block text-sm text-slate-700">To
+            <input type="date" className="input mt-1 sm:w-44" value={range.to} min={range.from} max={today}
+              onChange={e => setRange(r => ({ ...r, to: e.target.value }))} />
+          </label>
+          {!rangeOk && <p className="col-span-2 text-sm text-red-600 sm:pb-2">Choose a From date on or before the To date.</p>}
+        </div>
+      )}
 
       {late && late.visits.length > 0 && (
         <button type="button" onClick={onGoToVisitors} role="alert"
@@ -77,7 +98,8 @@ const EnquiryDashboard: React.FC<{ branchId: number; onGoToCalls?: () => void; o
         </button>
       )}
 
-      {error ? <ErrorState message={error} onRetry={() => setReload(n => n + 1)} /> : !data ? <LoadingState /> : (
+      {error ? <ErrorState message={error} onRetry={() => setReload(n => n + 1)} />
+        : period === 'custom' && !rangeOk ? null : !data ? <LoadingState /> : (
         <>
           <section aria-label="Work waiting now">
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">Waiting now</h2>

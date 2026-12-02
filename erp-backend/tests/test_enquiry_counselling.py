@@ -429,3 +429,21 @@ def test_extra_questions_must_fit_on_the_a4_form(cenv):
     assert r.status_code == 400 and "no room" in r.get_json()["error"]
     after = c.get("/api/enquiry/settings", query_string={"branch_id": A}, headers=h("su")).get_json()["settings"]["custom_fields"]
     assert [f["key"] for f in after] == [board["key"]]          # nothing saved
+
+
+def test_dashboard_date_range(cenv):
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    from routes.enquiry_followup_routes import local_today
+    with cenv["app"].app_context():
+        today = local_today()
+    dash = lambda **q: c.get("/api/enquiry/dashboard", query_string={"branch_id": A, **q}, headers=h("su"))
+    month = dash(period="month").get_json()
+    r = dash(period="custom", **{"from": today.replace(day=1).isoformat(), "to": today.isoformat()})
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["from"] == today.replace(day=1).isoformat() and d["to"] == today.isoformat()
+    assert d["tiles"]["enquiries"] == month["tiles"]["enquiries"]
+    old = dash(period="custom", **{"from": "2020-01-01", "to": "2020-01-31"}).get_json()
+    assert old["tiles"]["enquiries"] == 0
+    assert dash(period="custom", **{"from": "2020-02-01", "to": "2020-01-01"}).status_code == 400   # From after To
+    assert dash(period="custom", **{"from": "2020-02-01"}).status_code == 400                        # no To

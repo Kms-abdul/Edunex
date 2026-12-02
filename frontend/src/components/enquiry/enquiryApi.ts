@@ -223,8 +223,8 @@ export const followupApi = {
     api.get<{ enquiry: CallRow; close_reason: string | null; can_call: boolean; can_reopen: boolean; history: HistoryItem[] }>(
       `/enquiry/${enquiryId}/followups`).then(r => r.data),
   reopen: (enquiryId: number) => api.post<{ message: string }>(`/enquiry/${enquiryId}/reopen`).then(r => r.data),
-  dashboard: (branchId: number, period: string) =>
-    api.get<DashboardData>('/enquiry/dashboard', { params: { branch_id: branchId, period } }).then(r => r.data),
+  dashboard: (branchId: number, period: string, range?: { from: string; to: string }) =>
+    api.get<DashboardData>('/enquiry/dashboard', { params: { branch_id: branchId, period, ...(range || {}) } }).then(r => r.data),
   dropdowns: (branchId: number, all = false) =>
     api.get<{ reject_reasons: DropdownOption[]; benefits: DropdownOption[]; call_results: DropdownOption[] }>(
       '/enquiry/dropdowns', { params: { branch_id: branchId, all: all ? '1' : undefined } }).then(r => r.data),
