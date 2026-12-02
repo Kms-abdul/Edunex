@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Plus, Printer, QrCode, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { Button, ErrorState, Field, LoadingState, confirmDialog, notify } from '../ui';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   CustomField, EnquiryOptions, EnquirySettingsData, FieldState, OptionalField, counsellingApi, enquiryApi, enquiryQrLink,
   errorText,
@@ -15,6 +16,8 @@ const ReceptionQr: React.FC<{ branchId: number; canEdit: boolean }> = ({ branchI
   const [link, setLink] = useState<string | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [branchName, setBranchName] = useState('');
+  // The school shown at the top of the app: used when the server does not send the school's details
+  const { user } = useAuth();
   const [school, setSchool] = useState<{ name: string | null; logo: string | null; address: string | null; phone: string | null }>(
     { name: null, logo: null, address: null, phone: null });
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +29,13 @@ const ReceptionQr: React.FC<{ branchId: number; canEdit: boolean }> = ({ branchI
   useEffect(() => {
     counsellingApi.qr(branchId).then(r => {
       setBranchName(r.branch_name);
-      setSchool({ name: r.school_name || null, logo: r.logo_url || null, address: r.address || null, phone: r.phone || null });
+      let current: string | null = null;
+      try { current = localStorage.getItem('currentSchool'); } catch { /* ignore */ }
+      setSchool({
+        name: r.school_name || user?.school_name || current || null,
+        logo: r.logo_url || user?.school_logo || null,
+        address: r.address || null, phone: r.phone || null,
+      });
       show(r.form_path);
     }).catch(err => setError(errorText(err)));
   }, [branchId]);
