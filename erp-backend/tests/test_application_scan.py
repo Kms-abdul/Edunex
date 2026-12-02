@@ -181,3 +181,20 @@ def test_phone_photo_stored_sideways_is_turned(env, paper):
     img.save(out, "JPEG", exif=exif.tobytes(), quality=90)
     r = _scan(env, out.getvalue())
     assert r.status_code == 200 and {f["key"]: f["value"] for f in r.get_json()["fields"]}["gender"] == "Boy"
+
+
+def test_poster_has_school_even_if_branch_is_not_linked(env):
+    """Older branches without a school link still show the school name / logo on the QR poster and papers."""
+    from extensions import db
+    from models import Branch
+    with env["app"].app_context():
+        b = db.session.get(Branch, env["ids"]["A"])
+        old, b.school_id = b.school_id, None
+        db.session.commit()
+    try:
+        r = env["c"].get("/api/enquiry/qr", query_string={"branch_id": env["ids"]["A"]}, headers=env["h"]("su"))
+        assert r.status_code == 200 and r.get_json()["school_name"] == "Test School"
+    finally:
+        with env["app"].app_context():
+            db.session.get(Branch, env["ids"]["A"]).school_id = old
+            db.session.commit()

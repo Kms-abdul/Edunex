@@ -351,8 +351,24 @@ def build_quote(branch, year, class_name, on_date, student_type="NEW"):
     }
 
 
+def branch_school(branch):
+    """The school a branch belongs to. Older branches may not be linked: then the school chosen at the
+    top of the app (request context), else the only school there is."""
+    if branch is not None and branch.school_id:
+        school = db.session.get(School, branch.school_id)
+        if school:
+            return school
+    sid = getattr(g, "school_id", None)
+    if sid:
+        school = db.session.get(School, sid)
+        if school:
+            return school
+    schools = School.query.limit(2).all()
+    return schools[0] if len(schools) == 1 else None
+
+
 def print_header(branch):
-    school = db.session.get(School, branch.school_id) if branch.school_id else None
+    school = branch_school(branch)
     return {
         "school_name": school.school_name if school else None,
         "logo_url": school.logo_url if school else None,
