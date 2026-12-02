@@ -339,6 +339,9 @@ def update_student(current_user, student_id):
                 return jsonify({"error": aadhaar_err, "field": "Adharcardno"}), 400
             data["Adharcardno"] = aadhar
 
+        if "first_name" in data and not str(data.get("first_name") or "").strip():
+            return jsonify({"error": "First name cannot be empty.", "field": "first_name"}), 400
+
         new_branch = data.get('branch')
         b_obj = None
         if new_branch:

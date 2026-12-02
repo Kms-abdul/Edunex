@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Page } from '../App';
-import { Eye, Pencil, Lock, Printer, Ban, CheckCircle2 } from 'lucide-react';
+import { Eye, Lock, Printer, Ban, CheckCircle2 } from 'lucide-react';
 import { ChevronDownIcon, SearchIcon, UserIcon } from './icons';
 import ComingSoon from './ComingSoon';
 import ImportStudentData from './ImportStudentData';
@@ -33,7 +33,7 @@ interface StudentAdministrationProps {
 // Page view types
 type StudentAdminView =
     'students' | 'search' | 'summary' | 'upgrade' /* | 'reports' | 'certificates' */
-    | 'import' | 'addStudent' | 'viewStudent' | 'editStudent'
+    | 'import' | 'addStudent' | 'viewStudent'
     | 'inactive' | 'inactiveReport' | 'demote' | 'updateDetails' | 'changeSection';
 
 // ---------------------------------------------------------------------------
@@ -168,7 +168,7 @@ const StudentAdminHeader: React.FC<{ activeView: StudentAdminView; setActiveView
 
         // Viewing / editing one student belongs to "All students"
         const highlighted: StudentAdminView =
-            activeView === 'viewStudent' || activeView === 'editStudent' ? 'students' : activeView;
+            activeView === 'viewStudent' ? 'students' : activeView;
         const current = [...mainJobs, ...moreJobs].find(j => j.view === highlighted);
         const activeIsMore = moreJobs.some(j => j.view === highlighted);
 
@@ -259,8 +259,9 @@ interface ClassItem {
     class_name: string;
 }
 
-const StudentList: React.FC<{ onView: any; onEdit: any }> =
-    ({ onView, onEdit }) => {
+// Student details are changed only from "Update details" (no single-student Edit)
+const StudentList: React.FC<{ onView: any }> =
+    ({ onView }) => {
         const { hasPermission } = useAuth();
 
         const [students, setStudents] = useState<Student[]>([]);
@@ -531,16 +532,7 @@ const StudentList: React.FC<{ onView: any; onEdit: any }> =
             }
         };
 
-        const canEdit = hasPermission('administration.student.update-student-details', 'write');
         const canInactive = hasPermission('administration.student.make-student-inactive', 'write');
-
-        const editRow = (s: any) => {
-            if (s.is_locked) {
-                notify("This student record is locked for this academic year and cannot be edited.");
-            } else {
-                onEdit(s);
-            }
-        };
 
         const inactivateRow = (s: any) => {
             if (s.is_locked) {
@@ -556,15 +548,6 @@ const StudentList: React.FC<{ onView: any; onEdit: any }> =
                 <button onClick={(e) => { e.stopPropagation(); onView(s); }} className="btn-soft btn-sm" title="See all details">
                     <Eye className="h-4 w-4" /> Details
                 </button>
-                {canEdit && (
-                    <button
-                        onClick={(e) => { e.stopPropagation(); editRow(s); }}
-                        className={`btn btn-sm ${s.is_locked ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-brand-100 text-brand-700 hover:bg-brand-200'}`}
-                        title={s.is_locked ? "Record locked (Promoted)" : "Edit"}
-                    >
-                        {s.is_locked ? <Lock className="h-4 w-4" /> : <Pencil className="h-4 w-4" />} Edit
-                    </button>
-                )}
                 <button onClick={(e) => { e.stopPropagation(); handlePrint(s); }} className="btn btn-sm bg-orange-100 text-orange-700 hover:bg-orange-200" title="Print">
                     <Printer className="h-4 w-4" /> Print
                 </button>
@@ -820,7 +803,7 @@ const StudentAdministration: React.FC<StudentAdministrationProps> = () => {
     // Where "Back" from a student's details goes: the list or "Find a student"
     const [returnTo, setReturnTo] = useState<StudentAdminView>('students');
 
-    const openStudent = (s: Student, view: 'viewStudent' | 'editStudent', from: StudentAdminView) => {
+    const openStudent = (s: Student, view: 'viewStudent', from: StudentAdminView) => {
         setSelectedStudent(s);
         setReturnTo(from);
         setActiveView(view);
@@ -833,17 +816,13 @@ const StudentAdministration: React.FC<StudentAdministrationProps> = () => {
             case 'students':
                 return <StudentList
                     onView={(s: Student) => openStudent(s, 'viewStudent', 'students')}
-                    onEdit={(s: Student) => openStudent(s, 'editStudent', 'students')}
                 />;
 
             case 'addStudent':
                 return <CreateStudent mode="create" onSave={() => setActiveView('students')} onCancel={() => setActiveView('students')} />;
 
             case 'viewStudent':
-                return <CreateStudent mode="view" studentData={selectedStudent!} onCancel={goBack} onEdit={() => setActiveView('editStudent')} />;
-
-            case 'editStudent':
-                return <CreateStudent mode="edit" studentData={selectedStudent!} onSave={goBack} onCancel={goBack} />;
+                return <CreateStudent mode="view" studentData={selectedStudent!} onCancel={goBack} />;
 
             case 'import':
                 return <ImportStudentData onImportSuccess={() => setActiveView('students')} />;
@@ -860,9 +839,6 @@ const StudentAdministration: React.FC<StudentAdministrationProps> = () => {
             case 'search':
                 return <SearchStudent
                     onView={(s: Student) => openStudent(s, 'viewStudent', 'search')}
-                    onEdit={hasPermission('administration.student.update-student-details', 'write')
-                        ? (s: Student) => openStudent(s, 'editStudent', 'search')
-                        : undefined}
                 />;
 
             case 'inactive':
@@ -885,7 +861,7 @@ const StudentAdministration: React.FC<StudentAdministrationProps> = () => {
     return (
         <div className="h-full bg-surface-muted overflow-y-auto">
             <StudentAdminHeader
-                activeView={activeView === 'viewStudent' || activeView === 'editStudent' ? returnTo : activeView}
+                activeView={activeView === 'viewStudent' ? returnTo : activeView}
                 setActiveView={setActiveView}
             />
             {render()}

@@ -34,6 +34,8 @@ const CATEGORIES: Category[] = [
         id: 'personal',
         label: 'Personal',
         columns: [
+            { key: 'first_name', label: 'First name' },
+            { key: 'last_name', label: 'Surname' },
             { key: 'dob', label: 'Date of birth' },
             { key: 'gender', label: 'Gender' },
             { key: 'BloodGroup', label: 'Blood Group' },
@@ -230,6 +232,10 @@ const UpdateStudentDetails: React.FC<UpdateStudentDetailsProps> = ({ onBack }) =
         }
 
         if (Object.keys(cleanChanges).length === 0) return;
+        if ('first_name' in cleanChanges && !String(cleanChanges.first_name ?? '').trim()) {
+            setSaveErrors(prev => ({ ...prev, [studentId]: "First name cannot be empty." }));
+            return;
+        }
 
         setSavingIds(prev => new Set(prev).add(studentId));
         setSaveErrors(prev => {
@@ -254,8 +260,12 @@ const UpdateStudentDetails: React.FC<UpdateStudentDetailsProps> = ({ onBack }) =
 
             setStudents(prev => prev.map(s => {
                 const sid = s.student_id || s.id;
-                if (sid === studentId) return { ...s, ...cleanChanges };
-                return s;
+                if (sid !== studentId) return s;
+                const next = { ...s, ...cleanChanges };
+                if ('first_name' in cleanChanges || 'last_name' in cleanChanges) {
+                    next.name = [next.first_name, next.StudentMiddleName, next.last_name].filter(Boolean).join(' ');
+                }
+                return next;
             }));
 
             setModifiedStudents(prev => {
