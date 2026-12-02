@@ -12,7 +12,8 @@ BOX_W, BOX_H = 6.0, 7.5
 BUBBLE = 4.2
 CHOICE_STEP = 18.0
 MARK = 7.0
-ROW_H_MIN, ROW_H_MAX = 13.5, 17.0   # rows spread out to fill the A4 page (bigger boxes when there is room)
+ROW_H_MIN, ROW_H_MAX = 12.5, 17.0   # rows spread out to fill the A4 page (bigger boxes when there is room);
+                                    # 12.5 = label (4.6) + box (7.5) + a little gap
 TOP = 62.0
 LAST_ROW_Y = 236.0   # below: signatures, the office box and the school address
 HALF_X = PAGE_W / 2 + 2
@@ -42,21 +43,46 @@ STANDARD = [
 ]
 
 
+def _custom_spec(c):
+    from services.student_fields import STUDENT_FIELDS
+    base = {"key": c["key"], "label": c["label"], "required": bool(c.get("required")), "custom": True}
+    if c.get("student_field"):
+        base["student_field"] = c["student_field"]
+    meta = STUDENT_FIELDS.get(c.get("student_field") or "", {})
+    t = c.get("type")
+    if t == "select":
+        choices = list(c.get("options") or [])[:8]
+        return {**base, "kind": "choice", "choices": choices, "half": len(choices) <= 5}
+    if t == "date":
+        return {**base, "label": f"{c['label']} (DD MM YYYY)", "kind": "digits", "groups": [2, 2, 4], "half": True,
+                "date": True}
+    if t == "number":
+        # height / weight of the student record: 6 boxes; a school's own number question: 10
+        return {**base, "kind": "digits", "boxes": 6 if meta else 10, "half": True}
+    if t == "digits":
+        n = int(c.get("length") or 10)
+        return {**base, "kind": "digits", **({"groups": [4, 4, 4]} if n == 12 else {"boxes": n, "half": n <= 12})}
+    if meta.get("short"):
+        return {**base, "kind": "mixed", "boxes": 15, "half": True}
+    return {**base, "kind": "mixed", "boxes": 30}
+
+
 def _specs(custom_fields):
     specs = [dict(s) for s in STANDARD]
+    # extra questions keep their order, except that a half-width one waits for the next half-width one so the
+    # two share a row (saves space on the page)
+    waiting = None
     for c in custom_fields or []:
-        if c.get("type") == "select":
-            specs.append({"key": c["key"], "label": c["label"], "kind": "choice", "choices": list(c.get("options") or [])[:8],
-                          "required": bool(c.get("required")), "custom": True})
-        elif c.get("type") == "date":
-            specs.append({"key": c["key"], "label": f"{c['label']} (DD MM YYYY)", "kind": "digits", "groups": [2, 2, 4],
-                          "required": bool(c.get("required")), "half": True, "custom": True, "date": True})
-        elif c.get("type") == "number":
-            specs.append({"key": c["key"], "label": c["label"], "kind": "digits", "boxes": 10,
-                          "required": bool(c.get("required")), "half": True, "custom": True})
+        sp = _custom_spec(c)
+        if not sp.get("half"):
+            specs.append(sp)
+        elif waiting is None:
+            waiting = sp
         else:
-            specs.append({"key": c["key"], "label": c["label"], "kind": "mixed", "boxes": 30,
-                          "required": bool(c.get("required")), "custom": True})
+            specs += [waiting, sp]
+            waiting = None
+    if waiting is not None:
+        specs.append(waiting)
     specs[2]["date"] = True  # date of birth
     return specs
 
@@ -98,7 +124,7 @@ def build_layout(custom_fields=None):
     # the last row must still start by LAST_ROW_Y
     fit = (LAST_ROW_Y - 4.5 - TOP) / max(1, _rows(specs) - 1)
     row_h = round(max(ROW_H_MIN, min(ROW_H_MAX, fit)) - 0.01, 2)
-    box_h = round(min(9.0, BOX_H + (row_h - ROW_H_MIN) * 0.5), 2)
+    box_h = round(min(9.0, BOX_H + max(0.0, row_h - 13.5) * 0.5), 2)
     out, skipped = [], []
     y = TOP
     left_half_open = False

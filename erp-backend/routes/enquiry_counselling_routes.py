@@ -159,9 +159,34 @@ def _clean_settings(data, school_id):
     if isinstance(custom, list):
         if len(custom) > MAX_CUSTOM_FIELDS:
             raise UserError(f"You can add up to {MAX_CUSTOM_FIELDS} extra questions.")
+        from services.student_fields import STUDENT_FIELDS
         out, used = [], set()
         for i, f in enumerate(custom):
             f = f if isinstance(f, dict) else {}
+            sf = f.get("student_field")
+            if sf:
+                # A field of the student record: its name and kind come from the record; the school may
+                # give choices (then parents pick one / tick a circle on paper)
+                if sf not in STUDENT_FIELDS:
+                    raise UserError(f"Extra question {i + 1}: this student field is not available.")
+                if sf in used:
+                    raise UserError(f"'{STUDENT_FIELDS[sf]['label']}' is added twice.")
+                used.add(sf)
+                meta = STUDENT_FIELDS[sf]
+                options = []
+                for o in f.get("options") or []:
+                    o = re.sub(r"\s+", " ", str(o or "")).strip()[:60]
+                    if o and o not in options:
+                        options.append(o)
+                if len(options) == 1:
+                    raise UserError(f"'{meta['label']}': give at least two choices, or none (then parents write it).")
+                if options and meta["kind"] != "text":
+                    raise UserError(f"'{meta['label']}' is written as a number; it cannot have choices.")
+                ftype = "select" if options else {"number": "number", "digits": "digits"}.get(meta["kind"], "text")
+                out.append({"key": sf, "student_field": sf, "label": meta["label"], "type": ftype,
+                            "options": options[:8], "required": bool(f.get("required")),
+                            **({"length": meta["length"]} if meta.get("length") else {})})
+                continue
             label = re.sub(r"\s+", " ", str(f.get("label") or "")).strip()[:80]
             if len(label) < 2:
                 raise UserError(f"Please type the question for extra question {i + 1}.")
@@ -180,14 +205,25 @@ def _clean_settings(data, school_id):
                     raise UserError(f"'{label}': please give at least two choices.")
             out.append({"key": key, "label": label, "type": ftype, "options": options[:20],
                         "required": bool(f.get("required"))})
+        from services.form_reader.layout import build_layout
+        skipped = build_layout(out)["skipped"]
+        if skipped:
+            raise UserError("The printed application form (one A4 page) has no room for: " + ", ".join(skipped)
+                            + ". Remove some extra questions, or give short ones (choices or short answers take half a row).")
         s["custom_fields"] = out
     return s
+
+
+def enquiry_questions(settings):
+    """The school's own extra questions asked on the enquiry (QR page / reception screen). Fields of the
+    student record are NOT asked there: they are printed on the application form only."""
+    return [cf for cf in settings["custom_fields"] if not cf.get("student_field")]
 
 
 def form_config(settings):
     """What the enquiry form (QR page and reception screen) shows."""
     return {"fields": settings["fields"], "labels": OPTIONAL_FIELDS,
-            "heard_from_options": settings["heard_from_options"], "custom_fields": settings["custom_fields"]}
+            "heard_from_options": settings["heard_from_options"], "custom_fields": enquiry_questions(settings)}
 
 
 def clean_form_extras(settings, data):
@@ -229,7 +265,7 @@ def clean_form_extras(settings, data):
 
     answers = data.get("custom") if isinstance(data.get("custom"), dict) else {}
     custom = {}
-    for cf in settings["custom_fields"]:
+    for cf in enquiry_questions(settings):
         raw = answers.get(cf["key"])
         v = re.sub(r"\s+", " ", str(raw if raw is not None else "")).strip()[:200]
         if not v:
@@ -260,7 +296,8 @@ def read_settings(current_user):
         return _forbidden()
     branch = resolve_branch(current_user, request.args.get("branch_id"))
     s = get_settings(branch.school_id)
-    return jsonify({"settings": s, "labels": OPTIONAL_FIELDS,
+    from services.student_fields import catalog
+    return jsonify({"settings": s, "labels": OPTIONAL_FIELDS, "student_fields": catalog(),
                     "can_edit": has_permission(current_user, PERM_SCHEMES, "write")})
 
 

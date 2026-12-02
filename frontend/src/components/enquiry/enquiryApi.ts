@@ -319,7 +319,13 @@ export const ADMISSION_PREFILL_KEY = 'kampusops.admissionPrefill';
 /* ------------------------------------------------------------------ counselling (QR enquiry, counsellors) */
 export type FieldState = 'off' | 'optional' | 'required';
 export type OptionalField = 'relation' | 'aadhaar' | 'dob' | 'previous_school' | 'heard_from' | 'email' | 'address';
-export interface CustomField { key: string; label: string; type: 'text' | 'number' | 'date' | 'select'; options: string[]; required: boolean }
+export interface CustomField {
+  key: string; label: string; type: 'text' | 'number' | 'date' | 'select' | 'digits'; options: string[]; required: boolean;
+  /** A field of the student record (Add Student): printed on the application form only, never asked on the enquiry */
+  student_field?: string; length?: number;
+}
+export interface StudentFieldOption { key: string; label: string; kind: 'text' | 'number' | 'digits'; length?: number; short?: boolean }
+export interface StudentFieldGroup { group: string; fields: StudentFieldOption[] }
 export interface FormConfig {
   fields: Record<OptionalField, FieldState>;
   labels: Record<OptionalField, string>;
@@ -371,7 +377,8 @@ export const minutesText = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m
 
 export const counsellingApi = {
   settings: (branchId: number) =>
-    api.get<{ settings: EnquirySettingsData; labels: Record<OptionalField, string>; can_edit: boolean }>(
+    api.get<{ settings: EnquirySettingsData; labels: Record<OptionalField, string>; can_edit: boolean;
+              student_fields: StudentFieldGroup[] }>(
       '/enquiry/settings', { params: { branch_id: branchId } }).then(r => r.data),
   saveSettings: (branchId: number, settings: Partial<EnquirySettingsData>) =>
     api.put<{ message: string; settings: EnquirySettingsData }>('/enquiry/settings', { branch_id: branchId, settings }).then(r => r.data),

@@ -4,8 +4,8 @@ import { Plus, Printer, QrCode, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { Button, ErrorState, Field, LoadingState, confirmDialog, notify } from '../ui';
 import { useAuth } from '../../contexts/AuthContext';
 import {
-  CustomField, EnquiryOptions, EnquirySettingsData, FieldState, OptionalField, counsellingApi, enquiryApi, enquiryQrLink,
-  errorText,
+  CustomField, EnquiryOptions, EnquirySettingsData, FieldState, OptionalField, StudentFieldGroup, counsellingApi, enquiryApi,
+  enquiryQrLink, errorText,
 } from './enquiryApi';
 
 const STATE_LABEL: Record<FieldState, string> = { off: 'Do not ask', optional: 'Optional', required: 'Must fill' };
@@ -126,6 +126,7 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number; par
   const [s, setS] = useState<EnquirySettingsData | null>(null);
   const [labels, setLabels] = useState<Record<OptionalField, string> | null>(null);
   const [canEdit, setCanEdit] = useState(false);
+  const [recordFields, setRecordFields] = useState<StudentFieldGroup[]>([]);
   const [feeTypes, setFeeTypes] = useState<string[]>([]);
   const [heardText, setHeardText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +135,7 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number; par
   useEffect(() => {
     counsellingApi.settings(branchId).then(r => {
       setS(r.settings); setLabels(r.labels); setCanEdit(r.can_edit); setHeardText(r.settings.heard_from_options.join('\n'));
+      setRecordFields(r.student_fields || []);
     }).catch(err => setError(errorText(err)));
     if (options.default_year) enquiryApi.feeTypes(branchId, options.default_year).then(setFeeTypes).catch(() => setFeeTypes([]));
   }, [branchId, options.default_year]);
@@ -248,7 +250,10 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number; par
 
       <section className="card p-4 sm:p-5 space-y-3" aria-label="Your own questions">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-semibold text-slate-900">Your own questions</h3>
+          <div>
+            <h3 className="font-semibold text-slate-900">Your own questions</h3>
+            <p className="text-sm text-slate-500">Asked on the enquiry (QR page and reception) and printed on the application form.</p>
+          </div>
           {canEdit && s.custom_fields.length < 10 && (
             <Button size="sm" variant="secondary" icon={<Plus className="w-4 h-4" />}
               onClick={() => set('custom_fields', [...s.custom_fields, { key: '', label: '', type: 'text', options: [], required: false }])}>
@@ -256,9 +261,9 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number; par
             </Button>
           )}
         </div>
-        {s.custom_fields.length === 0 && <p className="text-sm text-slate-500">None yet. Example: "Board wanted" with choices CBSE, State.</p>}
+        {!s.custom_fields.some(f => !f.student_field) && <p className="text-sm text-slate-500">None yet. Example: "Board wanted" with choices CBSE, State.</p>}
         <ul className="space-y-2">
-          {s.custom_fields.map((f, i) => (
+          {s.custom_fields.map((f, i) => f.student_field ? null : (
             <li key={f.key || i} className="rounded-lg border border-slate-200 p-3 space-y-2">
               <div className="flex gap-2">
                 <input className="input flex-1" maxLength={80} disabled={ro} value={f.label} onChange={e => setCustom(i, { label: e.target.value })} placeholder="Question" aria-label="Question" />
@@ -281,8 +286,92 @@ const EnquirySettings: React.FC<{ options: EnquiryOptions; branchId: number; par
           ))}
         </ul>
       </section>
+
+      <RecordFields groups={recordFields} fields={s.custom_fields} ro={ro} canAdd={canEdit && s.custom_fields.length < 10}
+        onChange={v => set('custom_fields', v)} />
       {saveBar}
     </div>
+  );
+};
+
+/** Fields of the student record (Add Student) printed on the paper application form. Parents fill them on the
+ *  paper; when the photo of the form is read, the answers go straight into Add Student. Not asked on the enquiry. */
+const RecordFields: React.FC<{
+  groups: StudentFieldGroup[]; fields: CustomField[]; ro: boolean; canAdd: boolean; onChange: (v: CustomField[]) => void;
+}> = ({ groups, fields, ro, canAdd, onChange }) => {
+  const chosen = new Set(fields.map(f => f.student_field).filter(Boolean));
+  const meta = new Map(groups.flatMap(g => g.fields.map(f => [f.key, { ...f, group: g.group }] as const)));
+  const patch = (i: number, p: Partial<CustomField>) => onChange(fields.map((f, n) => (n === i ? { ...f, ...p } : f)));
+  const add = (key: string) => {
+    const m = meta.get(key);
+    if (!m) return;
+    onChange([...fields, { key, student_field: key, label: m.label, type: m.kind === 'text' ? 'text' : m.kind, options: [], required: false }]);
+  };
+  return (
+    <section className="card p-4 sm:p-5 space-y-3" aria-label="Student details on the application form">
+      <div>
+        <h3 className="font-semibold text-slate-900">Student details on the application form</h3>
+        <p className="text-sm text-slate-500">
+          Pick fields of the student record. They are printed on the application form (not asked on the enquiry).
+          When the filled form is read, the answers go straight into Add Student.
+        </p>
+      </div>
+      {canAdd && !ro && (
+        <select className="input" value="" onChange={e => { add(e.target.value); e.target.value = ''; }} aria-label="Add a field of the student record">
+          <option value="">+ Add a field…</option>
+          {groups.map(g => {
+            const free = g.fields.filter(f => !chosen.has(f.key));
+            return free.length ? (
+              <optgroup key={g.group} label={g.group}>
+                {free.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
+              </optgroup>
+            ) : null;
+          })}
+        </select>
+      )}
+      {!fields.some(f => f.student_field) && <p className="text-sm text-slate-500">None yet. Example: Religion with choices Hindu, Muslim, Christian, Other.</p>}
+      <ul className="space-y-2">
+        {fields.map((f, i) => {
+          if (!f.student_field) return null;
+          const m = meta.get(f.student_field);
+          const canChoose = !m || m.kind === 'text';
+          return (
+            <li key={f.key} className="rounded-lg border border-slate-200 p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="font-medium text-slate-900">{f.label}</div>
+                  <div className="text-xs text-slate-500">
+                    {m?.group ? `${m.group} · ` : ''}
+                    {f.options.filter(Boolean).length >= 2 ? 'Tick one on paper'
+                      : m?.kind === 'digits' ? `${m.length || ''} digit boxes` : m?.kind === 'number' ? 'Number boxes'
+                        : m?.short ? 'Short answer (half row)' : 'Long answer (full row)'}
+                  </div>
+                </div>
+                {!ro && (
+                  <button type="button" className="btn-icon shrink-0" aria-label={`Remove ${f.label}`}
+                    onClick={() => onChange(fields.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button>
+                )}
+              </div>
+              {canChoose && (
+                <input className="input" disabled={ro} value={f.options.join(', ')}
+                  placeholder="Choices (optional), separated by commas. Empty = parents write it"
+                  onChange={e => {
+                    const options = e.target.value.split(',').map(x => x.trimStart());
+                    patch(i, { options, type: options.filter(x => x.trim()).length ? 'select' : 'text' });
+                  }} aria-label={`Choices for ${f.label}`} />
+              )}
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" className="h-4 w-4" disabled={ro} checked={f.required} onChange={e => patch(i, { required: e.target.checked })} /> Must fill
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-slate-500">
+        The form is one A4 page: there is room for about 4 short fields (choices or short answers share a row) or 2 long ones.
+        Save tells you if something does not fit.
+      </p>
+    </section>
   );
 };
 

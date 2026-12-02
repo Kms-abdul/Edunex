@@ -239,12 +239,23 @@ def save_scan(current_user):
     if txt("previous_school"):
         out["previousSchoolName"] = _title(txt("previous_school"))[:150]
     out["phone"] = out.get("FatherPhone") or out.get("SecondaryPhone") or e.contact
+    from services.student_fields import STUDENT_FIELDS
     custom = {}
     for k, f in fields.items():
         if f.get("custom"):
             need(k, f["label"])
             if txt(k):
-                custom[k] = _ddmmyyyy(txt(k), f["label"]) if f.get("date") else txt(k)[:200]
+                val = _ddmmyyyy(txt(k), f["label"]) if f.get("date") else txt(k)[:200]
+                if k in STUDENT_FIELDS:
+                    meta = STUDENT_FIELDS[k]
+                    if meta["kind"] == "digits":
+                        val = re.sub(r"\D", "", val)
+                        if meta.get("length") and len(val) != meta["length"]:
+                            raise UserError(f"{meta['label']}: {meta['length']} digits, please.", field=k)
+                    elif meta["kind"] == "text" and not f.get("choices"):
+                        val = _title(val)
+                    out[k] = val  # straight into that field of Add Student
+                custom[k] = val
     if custom:
         out["custom"] = custom
         e.extra = {**(e.extra or {}), "custom": {**((e.extra or {}).get("custom") or {}), **custom}}

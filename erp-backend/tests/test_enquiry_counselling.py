@@ -362,3 +362,70 @@ def test_one_parent_at_a_time(cenv):
     assert _finish(cenv, "c1", first["id"], outcome="FOLLOW_UP").status_code == 200
     assert c.post(f"/api/enquiry/visits/{second['id']}/start", headers=h("c1")).status_code == 200
     c.put("/api/enquiry/settings", headers=h("su"), json={"branch_id": A, "settings": {"max_parents_per_counsellor": 1}})
+
+
+
+def test_student_record_questions_only_on_the_printed_application_form(cenv):
+    """Settings can add fields of the student record (Add Student). They are printed on the application form
+    and read from its photo straight into Add Student; the enquiry (QR page / reception) does not ask them."""
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    st = c.get("/api/enquiry/settings", query_string={"branch_id": A}, headers=h("su")).get_json()
+    keys = {f["key"] for g in st["student_fields"] for f in g["fields"]}
+    assert {"Religion", "FatherOccuption", "GuardianContactNo"} <= keys and "FatherEmail" not in keys
+    board = st["settings"]["custom_fields"][0]
+    put = lambda *cf: c.put("/api/enquiry/settings", headers=h("su"),
+                            json={"branch_id": A, "settings": {"custom_fields": [board, *cf]}})
+    assert put({"student_field": "Nope"}).status_code == 400
+    assert put({"student_field": "Religion", "options": ["Hindu"]}).status_code == 400              # one choice
+    assert put({"student_field": "GuardianContactNo", "options": ["A", "B"]}).status_code == 400    # number: no choices
+    assert put({"student_field": "Religion"}, {"student_field": "Religion"}).status_code == 400     # twice
+    r = put({"student_field": "Religion", "options": ["Hindu", "Muslim", "Christian", "Other"], "required": True},
+            {"student_field": "FatherOccuption"}, {"student_field": "GuardianContactNo"})
+    assert r.status_code == 200, r.get_json()
+    cf = {f["key"]: f for f in r.get_json()["settings"]["custom_fields"]}
+    assert cf["Religion"]["type"] == "select" and cf["FatherOccuption"]["type"] == "text"
+    assert cf["GuardianContactNo"]["type"] == "digits" and cf["GuardianContactNo"]["length"] == 10
+    try:
+        # QR page: only the school's own question; a required record field does not block the enquiry
+        form = c.get(f"/api/public/enquire/{cenv['qr']}").get_json()
+        assert [f["key"] for f in form["custom_fields"]] == [board["key"]]
+        assert _qr(cenv, name="Record Kid", mobile="9848222211").status_code == 201
+        r = c.post("/api/enquiry", headers=h("su"), json={"branch_id": A, "academic_year": "2027-2028",
+                   "student_name": "Record Kid Two", "guardian_name": "Record Parent", "class_name": "5",
+                   "contact": "9848222299", "custom": {board["key"]: "CBSE"}, "send_to_counsellor": False})
+        assert r.status_code == 201, r.get_json()
+        eid = r.get_json()["enquiry"]["id"]
+        # Printed application form: has them (choice circles, digit boxes, letter boxes)
+        paper = c.post(f"/api/enquiry/{eid}/form-paper", headers=h("su")).get_json()
+        lay = {f["key"]: f for f in paper["layout"]["fields"]}
+        assert lay["Religion"]["kind"] == "choice" and [b["label"] for b in lay["Religion"]["bubbles"]][0] == "Hindu"
+        assert lay["GuardianContactNo"]["kind"] == "digits" and len(lay["GuardianContactNo"]["boxes"]) == 10
+        assert lay["FatherOccuption"]["kind"] == "mixed" and paper["skipped"] == []
+        # Read form saved: values go into those fields of Add Student
+        from test_enquiry import aadhaar
+        good = {"first_name": "RECORD", "last_name": "KID", "dob": "15082016", "gender": "Boy",
+                "Adharcardno": aadhaar("98480555666"), "Fatherfirstname": "RECORD PARENT", "FatherPhone": "9848222299",
+                "Motherfirstname": "MOTHER", "Religion": "Muslim", "FatherOccuption": "SHOP OWNER",
+                "GuardianContactNo": "98480 44455", board["key"]: "State"}
+        save = lambda v: c.post("/api/enquiry/form-scan/save", json={"print_id": paper["print_id"], "values": v},
+                                headers=h("su"))
+        r = save(dict(good, Religion=""))
+        assert r.status_code == 400 and r.get_json()["field"] == "Religion"                          # must fill
+        r = save(dict(good, GuardianContactNo="123"))
+        assert r.status_code == 400 and r.get_json()["field"] == "GuardianContactNo"
+        r = save(good)
+        assert r.status_code == 200, r.get_json()
+        d = c.get(f"/api/enquiry/applications/{r.get_json()['application_id']}", headers=h("su")).get_json()["application"]["data"]
+        assert d["Religion"] == "Muslim" and d["FatherOccuption"] == "Shop Owner" and d["GuardianContactNo"] == "9848044455"
+    finally:
+        put()  # back to only "Board wanted" for the other tests
+
+
+def test_extra_questions_must_fit_on_the_a4_form(cenv):
+    c, h, A = cenv["c"], cenv["h"], cenv["ids"]["A"]
+    board = c.get("/api/enquiry/settings", query_string={"branch_id": A}, headers=h("su")).get_json()["settings"]["custom_fields"][0]
+    many = [{"student_field": k} for k in ("permanentAddress", "GuardianName", "FatherCompany", "SecondaryCompany")]
+    r = c.put("/api/enquiry/settings", headers=h("su"), json={"branch_id": A, "settings": {"custom_fields": [board, *many]}})
+    assert r.status_code == 400 and "no room" in r.get_json()["error"]
+    after = c.get("/api/enquiry/settings", query_string={"branch_id": A}, headers=h("su")).get_json()["settings"]["custom_fields"]
+    assert [f["key"] for f in after] == [board["key"]]          # nothing saved

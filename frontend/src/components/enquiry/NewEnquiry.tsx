@@ -111,7 +111,7 @@ const NewEnquiry: React.FC<{ options: EnquiryOptions; branchId: number; onOpenEn
 
   useEffect(() => {
     counsellingApi.settings(branchId).then(r => {
-      setCfg({ fields: r.settings.fields, labels: r.labels, heard_from_options: r.settings.heard_from_options, custom_fields: r.settings.custom_fields });
+      setCfg({ fields: r.settings.fields, labels: r.labels, heard_from_options: r.settings.heard_from_options, custom_fields: r.settings.custom_fields.filter(f => !f.student_field) });
       setPrintAtEnquiry(r.settings.print_slip_at_enquiry);
     }).catch(() => setCfg(null));
   }, [branchId]);
