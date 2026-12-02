@@ -15,6 +15,8 @@ const ReceptionQr: React.FC<{ branchId: number; canEdit: boolean }> = ({ branchI
   const [link, setLink] = useState<string | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [branchName, setBranchName] = useState('');
+  const [school, setSchool] = useState<{ name: string | null; logo: string | null; address: string | null; phone: string | null }>(
+    { name: null, logo: null, address: null, phone: null });
   const [error, setError] = useState<string | null>(null);
   const show = (formPath: string) => {
     const l = enquiryQrLink(formPath);
@@ -22,19 +24,57 @@ const ReceptionQr: React.FC<{ branchId: number; canEdit: boolean }> = ({ branchI
     QRCode.toDataURL(l, { width: 640, margin: 2, errorCorrectionLevel: 'M' }).then(setImg).catch(() => setImg(null));
   };
   useEffect(() => {
-    counsellingApi.qr(branchId).then(r => { setBranchName(r.branch_name); show(r.form_path); }).catch(err => setError(errorText(err)));
+    counsellingApi.qr(branchId).then(r => {
+      setBranchName(r.branch_name);
+      setSchool({ name: r.school_name || null, logo: r.logo_url || null, address: r.address || null, phone: r.phone || null });
+      show(r.form_path);
+    }).catch(err => setError(errorText(err)));
   }, [branchId]);
 
+  // A4 poster for the reception: school logo + name on top, the QR, then what to do
   const printPoster = () => {
     if (!img) return;
-    const w = window.open('', '_blank', 'noopener,width=800,height=1000');
-    if (!w) { notify.error('Allow pop-ups to print the QR.'); return; }
+    const w = window.open('', '_blank', 'width=820,height=1100');
+    if (!w) { notify.error('Allow pop-ups for this site to print the QR.'); return; }
+    const logo = school.logo
+      ? (/^(https?:|data:)/.test(school.logo) ? school.logo
+        : new URL(school.logo.startsWith('/') && !school.logo.startsWith('/static') ? `${import.meta.env.VITE_API_URL || ''}${school.logo}` : school.logo,
+          window.location.origin).href)
+      : null;
+    const contact = [school.address, school.phone ? `Phone: ${school.phone}` : ''].filter(Boolean).join(' · ');
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Admission enquiry QR</title>
-      <style>body{font-family:system-ui,sans-serif;text-align:center;padding:40px;color:#0f172a}
-      h1{font-size:40px;margin:0 0 8px}p{font-size:22px;margin:6px 0}img{width:440px;height:440px;margin:24px auto;display:block}</style>
-      </head><body><h1>Admission Enquiry</h1><p>${esc(branchName)}</p><img src="${img}" alt="QR code"/>
-      <p><b>Scan with your phone camera</b></p><p>Fill your details and meet our counsellor</p>
-      <script>window.onload=function(){window.print()}</script></body></html>`);
+      <style>
+        @page { size: A4 portrait; margin: 0 }
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+        html, body { margin: 0; padding: 0 }
+        body { font-family: Arial, Helvetica, sans-serif; color: #0f172a }
+        .page { width: 210mm; height: 297mm; margin: 0 auto; padding: 16mm 16mm 12mm; display: flex; flex-direction: column; align-items: center; text-align: center }
+        .top { display: flex; flex-direction: column; align-items: center; gap: 4mm }
+        .top img { height: 30mm; max-width: 60mm; object-fit: contain }
+        .school { font-size: 30pt; font-weight: 700; line-height: 1.15; margin: 0 }
+        .branch { font-size: 15pt; color: #475569; margin: 0 }
+        .band { margin: 9mm 0 7mm; padding: 4mm 12mm; border-radius: 4mm; background: #1d4ed8; color: #fff; font-size: 26pt; font-weight: 700; letter-spacing: .02em }
+        .qr { width: 105mm; height: 105mm; padding: 4mm; border: 1mm solid #0f172a; border-radius: 4mm }
+        .lead { font-size: 19pt; font-weight: 700; margin: 8mm 0 4mm; max-width: 165mm; line-height: 1.3 }
+        ol { text-align: left; font-size: 15pt; line-height: 1.55; margin: 0; padding-left: 9mm; max-width: 155mm }
+        .foot { margin-top: auto; padding-top: 5mm; border-top: .4mm solid #cbd5e1; width: 100%; font-size: 12pt; color: #334155 }
+        @media screen { body { background: #e5e7eb; padding: 6mm 0 } .page { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.2) } }
+      </style></head><body><div class="page">
+      <div class="top">
+        ${logo ? `<img src="${esc(logo)}" alt="">` : ''}
+        <p class="school">${esc(school.name || 'Our School')}</p>
+        ${branchName ? `<p class="branch">${esc(branchName)}</p>` : ''}
+      </div>
+      <div class="band">Admission Enquiry</div>
+      <img class="qr" src="${img}" alt="QR code">
+      <p class="lead">For admission enquiries, please scan this QR code and fill the form</p>
+      <ol>
+        <li>Open your phone camera and point it at the QR code.</li>
+        <li>Fill your child's details. It takes less than a minute.</li>
+        <li>You get an enquiry number. Please meet our counsellor.</li>
+      </ol>
+      ${contact ? `<div class="foot">${esc(contact)}</div>` : ''}
+      </div><script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`);
     w.document.close();
   };
   const renew = async () => {

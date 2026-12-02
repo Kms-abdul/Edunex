@@ -299,8 +299,11 @@ def get_qr(current_user):
         return _forbidden()
     branch = resolve_branch(current_user, request.args.get("branch_id"))
     qr = _branch_qr(branch)
+    from routes.enquiry_routes import print_header
+    h = print_header(branch)  # school name, logo, address, phone for the printed poster
     return jsonify({"token": qr.token, "form_path": f"?enquire={qr.token}", "branch_name": branch.branch_name,
-                    "is_active": bool(qr.is_active)})
+                    "is_active": bool(qr.is_active), "school_name": h.get("school_name"), "logo_url": h.get("logo_url"),
+                    "address": h.get("address"), "phone": h.get("phone")})
 
 
 @bp.route("/api/enquiry/qr/new", methods=["POST"])

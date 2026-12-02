@@ -376,7 +376,8 @@ export const counsellingApi = {
   saveSettings: (branchId: number, settings: Partial<EnquirySettingsData>) =>
     api.put<{ message: string; settings: EnquirySettingsData }>('/enquiry/settings', { branch_id: branchId, settings }).then(r => r.data),
   qr: (branchId: number) =>
-    api.get<{ token: string; form_path: string; branch_name: string }>('/enquiry/qr', { params: { branch_id: branchId } }).then(r => r.data),
+    api.get<{ token: string; form_path: string; branch_name: string; school_name?: string | null; logo_url?: string | null;
+      address?: string | null; phone?: string | null }>('/enquiry/qr', { params: { branch_id: branchId } }).then(r => r.data),
   newQr: (branchId: number) =>
     api.post<{ message: string; token: string; form_path: string }>('/enquiry/qr/new', { branch_id: branchId }).then(r => r.data),
   me: (branchId: number) => api.get<CounsellorMe>('/enquiry/counsel/me', { params: { branch_id: branchId } }).then(r => r.data),
