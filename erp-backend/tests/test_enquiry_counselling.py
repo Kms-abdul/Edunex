@@ -214,6 +214,9 @@ def test_admission_makes_the_application_fee_receipt(cenv):
         assert pay.collected_by == cenv["ids"]["c1"] and pay.collected_by_name == "c1"
     e = cenv["c"].get(f"/api/enquiry/{cenv['p1_enquiry']}", headers=cenv["h"]("su")).get_json()["enquiry"]
     assert e["status"] == "ADMITTED"
+    # The parent scans the QR again: already a student, so no counsellor visit (a counsellor could not finish it)
+    r = _qr(cenv)
+    assert r.status_code == 409 and r.get_json()["code"] == "admitted" and "already admitted" in r.get_json()["error"]
     fees = cenv["c"].get("/api/enquiry/fee-collections", query_string={"branch_id": cenv["ids"]["A"], "status": "RECEIPTED"},
                          headers=cenv["h"]("su")).get_json()
     assert fees["collections"][0]["receipt_no"] and fees["by_counsellor"][0]["name"] == "c1"
@@ -539,3 +542,34 @@ def test_aadhaar_unique_within_a_branch(cenv):
         assert _aadhaar_problem(no, cenv["ids"]["A"], taken) == (no, None) # the same student (edit)
         assert _aadhaar_problem("1234", cenv["ids"]["A"])[1].startswith("Aadhaar number must be")
         assert _aadhaar_problem("", cenv["ids"]["A"]) == (None, None)
+
+
+def test_second_scan_keeps_the_first_phone_working(cenv):
+    """Scanning again (or from a second phone) gives the same visit code: the first phone keeps following."""
+    first = _qr(cenv, name="Two Phones", mobile="9848099911").get_json()
+    second = _qr(cenv, name="Two Phones", mobile="9848099911").get_json()
+    assert second["returning"] and second["visit_code"] == first["visit_code"]
+    v1 = cenv["c"].get(f"/api/public/enquire/visit/{first['visit_code']}")
+    assert v1.status_code == 200 and v1.get_json()["visit"]["student_first_name"] == "Two"
+
+
+def test_refresh_survives_a_database_deadlock(cenv, monkeypatch):
+    """Board / counsellor screen / parent's phone still load if MySQL reports a deadlock while giving out parents."""
+    from sqlalchemy.exc import OperationalError
+    import routes.enquiry_counselling_routes as r
+
+    class Orig(Exception):
+        pass
+
+    def boom(code):
+        def f(branch):
+            raise OperationalError("UPDATE ...", {}, Orig(code, "Deadlock found"))
+        return f
+    monkeypatch.setattr(r, "assign_waiting", boom(1213))
+    board = cenv["c"].get("/api/enquiry/visits/board", query_string={"branch_id": cenv["ids"]["A"]}, headers=cenv["h"]("su"))
+    assert board.status_code == 200
+    me = cenv["c"].get("/api/enquiry/counsel/me", query_string={"branch_id": cenv["ids"]["A"]}, headers=cenv["h"]("c1"))
+    assert me.status_code == 200
+    monkeypatch.setattr(r, "assign_waiting", boom(1146))   # any other database error is still an error
+    board = cenv["c"].get("/api/enquiry/visits/board", query_string={"branch_id": cenv["ids"]["A"]}, headers=cenv["h"]("su"))
+    assert board.status_code >= 500

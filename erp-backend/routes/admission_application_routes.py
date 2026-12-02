@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 import jwt
 from flask import Blueprint, current_app, jsonify, request, send_file
 
-from enquiry_models import AdmissionApplication, Enquiry
+from enquiry_models import AdmissionApplication
 from extensions import db, get_now, limiter
 from helpers import has_permission, token_required
 from models import Branch, DocumentType, School, Student, StudentDocument
@@ -91,57 +91,10 @@ def _school_header(branch):
 @bp.route("/api/enquiry/<int:enquiry_id>/application", methods=["POST"])
 @token_required
 def send_application(current_user, enquiry_id):
-    # Forms are received on paper only (box-style form); the WhatsApp link is no longer offered
+    """Old WhatsApp link to the online form: no longer offered (forms are received on paper only)."""
     raise UserError("Admission forms are received on paper only. Print the application form instead.", status=410)
-    if not (has_permission(current_user, PERM_FOLLOWUP, "write") or has_permission(current_user, PERM_ENQUIRY, "write")):
-        return jsonify({"error": "You do not have access to this. Ask your school admin."}), 403
-    e = db.session.get(Enquiry, enquiry_id)
-    if not e:
-        raise UserError("This enquiry was not found.", status=404)
-    branch = resolve_branch(current_user, e.branch_id)
-    if e.status not in ("JOINED", "FORM_TAKEN"):
-        raise UserError("Mark the call as 'Admission confirmed' (or 'Form taken') first.", status=409)
-    app_row = AdmissionApplication.query.filter_by(enquiry_id=e.id).first()
-    if app_row and app_row.status == "ADMITTED":
-        raise UserError("This student is already admitted.", status=409)
-
-    token = secrets.token_urlsafe(32)
-    expires = _now() + timedelta(days=LINK_DAYS)
-    if app_row is None:
-        app_row = AdmissionApplication(enquiry_id=e.id, branch_id=e.branch_id, school_id=e.school_id,
-                                       created_by=current_user.user_id, send_count=1,
-                                       data={"first_name": e.student_name.split(" ")[0],
-                                             "last_name": " ".join(e.student_name.split(" ")[1:]),
-                                             "Fatherfirstname": e.guardian_name, "phone": e.contact,
-                                             "FatherPhone": e.contact})
-        db.session.add(app_row)
-    else:
-        app_row.send_count = (app_row.send_count or 0) + 1
-        app_row.updated_by = current_user.user_id
-    # A new link replaces the old one (the old link stops working)
-    app_row.token_hash, app_row.expires_at, app_row.failed_checks = _hash(token), expires, 0
-    if app_row.status == "CANCELLED":
-        app_row.status = "SENT"
-    db.session.commit()
-
-    header = _school_header(branch)
-    till = expires.strftime("%d %b")
-    return jsonify({
-        "message": "Link ready. Send it on WhatsApp.",
-        "application_id": app_row.id,
-        "token": token,
-        # "?apply=" works with any web server set-up (no "#", which some phones cut off in links)
-        "form_path": f"?apply={token}",
-        "expires_at": expires.isoformat(),
-        "parent_phone": e.contact,
-        # {link} is filled in by the screen with the address the app is opened at
-        "text": FORM_MESSAGE.format(school=header["school_name"] or "our school", student=e.student_name,
-                                    link="{link}", till=till),
-        "status": app_row.status,
-    })
 
 
-# --------------------------------------------------------------------------- staff: list / view / admit
 def _app_dict(a, full=False):
     e = a.enquiry
     d = {

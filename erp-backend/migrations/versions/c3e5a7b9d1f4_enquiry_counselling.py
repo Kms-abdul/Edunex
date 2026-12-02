@@ -160,8 +160,8 @@ def downgrade():
     with op.batch_alter_table('admission_applications') as batch:
         batch.drop_column('channel')
     with op.batch_alter_table('enquiries') as batch:
+        batch.drop_constraint('fk_enquiry_counsellor', type_='foreignkey')  # first: MySQL keeps the index for it
         batch.drop_index('idx_enquiry_counsellor')
-        batch.drop_constraint('fk_enquiry_counsellor', type_='foreignkey')
         for col in ('form_expected_date', 'form_taken_at', 'form_no', 'extra', 'relation', 'source', 'counsellor_id'):
             batch.drop_column(col)
         batch.alter_column('status', existing_type=NEW_STATUS, type_=OLD_STATUS, existing_nullable=False)

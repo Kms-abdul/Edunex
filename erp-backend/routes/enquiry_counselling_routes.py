@@ -25,6 +25,7 @@ Permissions:
 Parent side (no login): /api/public/enquire/<branch QR code>  and  /api/public/enquire/visit/<visit code>
 """
 import hashlib
+import os
 import re
 import secrets
 from datetime import timedelta
@@ -36,7 +37,7 @@ from sqlalchemy import func
 from enquiry_models import (AdmissionApplication, CounsellorStatus, Enquiry, EnquiryBranchQR, EnquiryFeeCollection,
                             EnquirySettings, EnquiryVisit)
 from extensions import db, get_now, limiter
-from helpers import has_permission, token_required
+from helpers import get_default_location, has_permission, token_required
 from models import Branch, FeePayment, FeeType, School, Student, StudentFee, User
 from routes.enquiry_followup_routes import (OTHER_REASON, _iso_local, _user_names, local_day_bounds_utc, local_today,
                                             option_labels)
@@ -102,6 +103,15 @@ def _minutes_since(dt):
 
 def _hash(code):
     return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _visit_code(v):
+    """The parent's code for following a visit: always the same for the same visit, so scanning again (or from
+    a second phone) does not stop the first phone. Made from the server's secret key; only its hash is stored."""
+    import hmac
+    from flask import current_app
+    key = (os.environ.get("FERNET_KEY") or current_app.config["SECRET_KEY"]).encode()
+    return hmac.new(key, f"enquiry-visit:{v.id}:{v.enquiry_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 # --------------------------------------------------------------------------- settings
@@ -402,11 +412,16 @@ def _give_to(visit, cs):
         e.counsellor_id = cs.user_id  # the first counsellor keeps the credit
 
 
+def _lock_waiting(branch):
+    return (EnquiryVisit.query.filter_by(branch_id=branch.id, status="WAITING")
+            .order_by(EnquiryVisit.arrived_at, EnquiryVisit.id).with_for_update().all())
+
+
 def assign_waiting(branch):
-    """Give waiting parents (oldest first) to free counsellors. Commits."""
+    """Give waiting parents (oldest first) to free counsellors. Commits.
+    Lock order: waiting visits, then counsellor rows (every caller keeps this order)."""
     settings = get_settings(branch.school_id)
-    waiting = (EnquiryVisit.query.filter_by(branch_id=branch.id, status="WAITING")
-               .order_by(EnquiryVisit.arrived_at, EnquiryVisit.id).with_for_update().all())
+    waiting = _lock_waiting(branch)
     for v in waiting:
         cs = _pick_counsellor(branch, settings)
         if cs is None:
@@ -419,19 +434,21 @@ def start_visit(e, branch, source, user_id=None):
     """The parent is at the school now. Re-uses a visit that is still open (scanned twice)."""
     open_visit = (EnquiryVisit.query.filter(EnquiryVisit.enquiry_id == e.id, EnquiryVisit.status.in_(ACTIVE_VISIT))
                   .order_by(EnquiryVisit.id.desc()).first())
-    code = secrets.token_urlsafe(16)
     if open_visit:
-        open_visit.public_key_hash = _hash(code)
+        code = _visit_code(open_visit)
+        if open_visit.public_key_hash != _hash(code):  # visit made before codes were fixed per visit
+            open_visit.public_key_hash = _hash(code)
         db.session.commit()
         return open_visit, code
     n = db.session.query(func.count(EnquiryVisit.id)).filter(EnquiryVisit.enquiry_id == e.id).scalar() or 0
     purpose = "ENQUIRY" if n == 0 and e.status == "NEW" else ("SUBMIT_FORM" if e.status == "FORM_TAKEN" else "REVISIT")
     v = EnquiryVisit(school_id=e.school_id, branch_id=e.branch_id, enquiry_id=e.id, visit_no=n + 1,
-                     purpose=purpose, source=source, status="WAITING", arrived_at=_utcnow(),
-                     public_key_hash=_hash(code), created_by=user_id)
+                     purpose=purpose, source=source, status="WAITING", arrived_at=_utcnow(), created_by=user_id)
     v.enquiry = e
     db.session.add(v)
-    db.session.flush()
+    db.session.flush()  # gives the id the code is made from
+    code = _visit_code(v)
+    v.public_key_hash = _hash(code)
     assign_waiting(branch)
     return v, code
 
@@ -449,6 +466,20 @@ def find_returning(branch, year, student_name, contact, aadhaar_fp):
 
 
 # --------------------------------------------------------------------------- serializers
+def assign_on_refresh(branch):
+    """assign_waiting for screens that only refresh (board, counsellor screen, parent's phone). If the database
+    says two requests got in each other's way (deadlock / lock wait), the page still loads; the next refresh
+    gives the waiting parents out."""
+    from sqlalchemy.exc import OperationalError
+    try:
+        assign_waiting(branch)
+    except OperationalError as ex:
+        code = getattr(getattr(ex, "orig", None), "args", [None])[0]
+        if code not in (1205, 1213):  # MySQL: lock wait timeout, deadlock
+            raise
+        db.session.rollback()
+
+
 def visit_dict(v, names=None, counsellors=None):
     e = v.enquiry
     names = names or {}
@@ -549,6 +580,9 @@ def public_submit(token):
     from routes.enquiry_routes import aadhaar_fingerprint, make_enquiry
     fp = aadhaar_fingerprint(aadhaar) if aadhaar else None
     e = find_returning(branch, year, student_name, contact, fp)
+    if e is not None and e.status == "ADMITTED":
+        # Already a student: a counsellor could not do anything for this visit
+        raise UserError("This student is already admitted. Please ask at the reception.", status=409, code="admitted")
     returning = e is not None
     if e is None:
         e = make_enquiry(branch, year, student_name=student_name, guardian_name=guardian_name, class_name=class_name,
@@ -573,7 +607,7 @@ def public_visit(code):
         raise UserError("This visit is over. Please ask at the reception.", status=404)
     branch = db.session.get(Branch, v.branch_id)
     if v.status == "WAITING":
-        assign_waiting(branch)
+        assign_on_refresh(branch)
     return jsonify({**_header(branch), "visit": _public_visit(v)})
 
 
@@ -599,7 +633,7 @@ def _fee_dict(fc, names=None):
 @token_required
 def counsellor_me(current_user):
     branch = _counsellor_branch(current_user, request.args.get("branch_id"))
-    assign_waiting(branch)
+    assign_on_refresh(branch)
     cs = CounsellorStatus.query.filter_by(user_id=current_user.user_id, branch_id=branch.id).first()
     queue = (EnquiryVisit.query.filter(EnquiryVisit.counsellor_id == current_user.user_id,
                                        EnquiryVisit.branch_id == branch.id,
@@ -642,6 +676,8 @@ def counsellor_state(current_user):
     if state not in ("AVAILABLE", "AWAY"):
         raise UserError("Please choose Available or Away.")
     desk = re.sub(r"\s+", " ", str(data.get("desk") or "")).strip()[:50] or None
+    # Lock in the same order as assign_waiting (visits, then counsellor rows): opposite orders can deadlock
+    _lock_waiting(branch)
     cs = CounsellorStatus.query.filter_by(user_id=current_user.user_id, branch_id=branch.id).with_for_update().first()
     if cs is None:
         cs = CounsellorStatus(user_id=current_user.user_id, branch_id=branch.id, created_by=current_user.user_id)
@@ -949,7 +985,7 @@ def visitors_board(current_user):
     if not (has_permission(current_user, PERM_ENQUIRY, "read") or has_permission(current_user, PERM_DASHBOARD, "read")):
         return _forbidden()
     branch = resolve_branch(current_user, request.args.get("branch_id"))
-    assign_waiting(branch)
+    assign_on_refresh(branch)
     s = get_settings(branch.school_id)
     lo, hi = local_day_bounds_utc(local_today(), local_today())
     # Today's visits, plus anyone still open from an earlier day
@@ -1071,7 +1107,7 @@ def issue_application_fee_receipt(e, student, user):
             paid_on = fc.collected_at.date()
             db.session.add(FeePayment(
                 receipt_no=receipt_no, branch=student.branch or branch.branch_name, branch_id=e.branch_id,
-                location=student.location or "Hyderabad", academic_year=year, school_id=e.school_id,
+                location=student.location or get_default_location(), academic_year=year, school_id=e.school_id,
                 student_id=student.student_id, class_name=student.clazz or e.class_name, section=student.section,
                 installment_name=sf.month or "One-Time", fee_type=ft.feetype, gross_amount=sf.total_fee,
                 concession_amount=0, net_payable=sf.total_fee, amount_paid=pay, due_amount=sf.due_amount,
